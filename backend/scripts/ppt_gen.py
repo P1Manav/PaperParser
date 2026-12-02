@@ -5,11 +5,13 @@ import sys
 import tempfile
 import time
 
-import fitz  # PyMuPDF
+try:
+    import pymupdf as fitz
+except ImportError:
+    import fitz  # PyMuPDF
 from dotenv import load_dotenv
 from google import genai
-from google.genai.errors import ClientError
-from langchain_community.document_loaders import PyMuPDFLoader
+from google.genai.errors import ClientError, ServerError
 from PIL import Image
 from pptx import Presentation
 from pptx.util import Pt
@@ -25,17 +27,24 @@ def _get_client() -> genai.Client:
 
 
 def _gen_with_retry(client: genai.Client, model: str, contents: str, max_retries: int = 5) -> str:
-    for attempt in range(max_retries):
-        try:
-            response = client.models.generate_content(model=model, contents=contents)
-            return (response.text or "").strip()
-        except ClientError as e:
-            if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries - 1:
-                wait_seconds = min(10 * (2 ** attempt), 60)
-                print(f"Quota hit, waiting {wait_seconds}s before retry...")
-                time.sleep(wait_seconds)
-            else:
-                raise
+    models_to_try = [model] + (["gemini-2.5-flash"] if model != "gemini-2.5-flash" else [])
+    last_err = None
+    for current_model in models_to_try:
+        for attempt in range(max_retries):
+            try:
+                response = client.models.generate_content(model=current_model, contents=contents)
+                return (response.text or "").strip()
+            except (ClientError, ServerError) as e:
+                last_err = e
+                msg = str(e)
+                if ("RESOURCE_EXHAUSTED" in msg or "UNAVAILABLE" in msg or "503" in msg or "429" in msg) and attempt < max_retries - 1:
+                    wait_seconds = min(5 * (2 ** attempt), 30)
+                    print(f"Transient API error ({current_model}), waiting {wait_seconds}s before retry...")
+                    time.sleep(wait_seconds)
+                else:
+                    break
+    if last_err:
+        raise last_err
     return ""
 
 
@@ -264,9 +273,8 @@ def main() -> None:
         final_ppt_data_json = os.path.join(work_dir, "final_ppt_data.json")
 
         # Phase 1: Text Extraction
-        loader = PyMuPDFLoader(pdf_path)
-        docs = loader.load()
-        text = "".join(doc.page_content for doc in docs).strip()
+        with fitz.open(pdf_path) as doc:
+            text = "\n".join(page.get_text() for page in doc).strip()
         if not text:
             raise ValueError("No readable text could be extracted from the PDF.")
         print("Phase-1: Text Extraction completed")
@@ -295,7 +303,7 @@ Your goals:
 4. Clean up repetitions or OCR errors, merge fragmented lines, retain formulas and figure captions (`[Figure Caption: ...]`).
 5. Do NOT generate slides yet. Return a well-organized, clean, structured text document.
 """
-        pre_process_text = _gen_with_retry(client, "gemini-2.5-pro", system_prompt_1)
+        pre_process_text = _gen_with_retry(client, "gemini-2.5-flash", system_prompt_1)
         print("Phase-2: Text Processing completed")
 
         # Phase 3: Extract images & raw captions
@@ -337,7 +345,7 @@ Instructions:
 - Exclude entries where the original value is "No Figure caption found" or no confident match exists.
 - Return ONLY a valid JSON object mapping image filename to exact full caption string. No markdown fences.
 """
-        image_captions_text = _gen_with_retry(client, "gemini-2.5-pro", system_prompt_3)
+        image_captions_text = _gen_with_retry(client, "gemini-2.5-flash", system_prompt_3)
         image_caption_dict = _parse_json_response(image_captions_text, {})
         if not isinstance(image_caption_dict, dict):
             image_caption_dict = {}
@@ -367,7 +375,7 @@ Return ONLY a valid JSON array where each element has:
 }}
 No markdown fences or extra text.
 """
-        ppt_json_text = _gen_with_retry(client, "gemini-2.5-pro", system_prompt_4)
+        ppt_json_text = _gen_with_retry(client, "gemini-2.5-flash", system_prompt_4)
         ppt_json_list = _parse_json_response(ppt_json_text, [])
         if not isinstance(ppt_json_list, list) or not ppt_json_list:
             raise ValueError("Failed to generate slide content JSON.")
@@ -401,7 +409,7 @@ Rules:
 - Add "layout_index" (integer) and "placeholders" (object with keys "title", "content", and optionally "image" using exact placeholder_format.idx integers from layout_info).
 - Return ONLY a valid JSON array. No markdown fences or extra text.
 """
-        final_ppt_text = _gen_with_retry(client, "gemini-2.5-pro", system_prompt_5)
+        final_ppt_text = _gen_with_retry(client, "gemini-2.5-flash", system_prompt_5)
         final_ppt_list = _parse_json_response(final_ppt_text, ppt_json_list)
         if not isinstance(final_ppt_list, list) or not final_ppt_list:
             final_ppt_list = ppt_json_list

@@ -103,7 +103,7 @@ async def tts_gemini_multi_speaker(conversation_text: str,
     if not api_key:
         raise EnvironmentError("GOOGLE_API_KEY or GEMINI_API_KEY not found in environment variables.")
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
 
     resp = client.models.generate_content(
         model="gemini-2.5-flash-preview-tts",

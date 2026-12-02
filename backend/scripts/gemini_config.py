@@ -5,8 +5,11 @@ import asyncio
 import tempfile
 from typing import List, Dict
 import time
-from google.genai.errors import ClientError
-import fitz  # PyMuPDF
+from google.genai.errors import ClientError, ServerError
+try:
+    import pymupdf as fitz
+except ImportError:
+    import fitz  # PyMuPDF
 from google import genai
 from dotenv import load_dotenv
 
@@ -37,10 +40,11 @@ def _gen_model_text(prompt, model="gemini-2.5-flash", temperature=0.5, max_retri
                 config={"temperature": temperature}
             )
             return resp.text or ""
-        except ClientError as e:
-            if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries - 1:
-                wait_seconds = min(10 * (2 ** attempt), 60)
-                print(f"Quota hit, waiting {wait_seconds}s before retry...")
+        except (ClientError, ServerError) as e:
+            msg = str(e)
+            if ("RESOURCE_EXHAUSTED" in msg or "UNAVAILABLE" in msg or "503" in msg or "429" in msg) and attempt < max_retries - 1:
+                wait_seconds = min(5 * (2 ** attempt), 30)
+                print(f"Transient API error, waiting {wait_seconds}s before retry...")
                 time.sleep(wait_seconds)
             else:
                 raise
