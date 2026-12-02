@@ -19,10 +19,7 @@ interface ProfileProps {
 export function Profile({ user, onClose }: ProfileProps) {
   const [isEditing, setIsEditing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  const [formData, setFormData] = useState({
-    displayName: user?.user_metadata?.full_name || "",
-    email: user?.email || "",
-  })
+  const [displayName, setDisplayName] = useState(user?.user_metadata?.full_name || "")
   const [stats, setStats] = useState({ podcasts: 0, presentations: 0 })
   const [loading, setLoading] = useState(true)
 
@@ -45,13 +42,14 @@ export function Profile({ user, onClose }: ProfileProps) {
   }, [user])
 
   const handleSave = async () => {
-    const trimmed = formData.displayName.trim()
+    const trimmed = displayName.trim()
     if (!trimmed) {
       toast.error("Display name cannot be empty")
       return
     }
+
+    setIsSaving(true)
     try {
-      setIsSaving(true)
       await updateUserProfile(trimmed)
       toast.success("Profile updated")
       setIsEditing(false)
@@ -71,129 +69,117 @@ export function Profile({ user, onClose }: ProfileProps) {
     })
   }
 
+  const initials =
+    user?.user_metadata?.full_name
+      ?.split(" ")
+      .map((n: string) => n[0])
+      .join("")
+      .toUpperCase() || "U"
+
   return (
-    <div className="fixed inset-0 bg-[#1f1b16]/40 backdrop-blur-[2px] flex items-center justify-center z-50 p-4">
-      <Card className="w-full max-w-md bg-[#fdfbf7] border-[#1f1b16]/12 rounded-2xl shadow-lg">
-        <CardHeader className="relative text-center pb-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-xs">
+      <Card className="w-full max-w-md border border-border bg-card shadow-lg">
+        <CardHeader className="relative pb-4 text-center">
           <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={onClose}
             aria-label="Close profile"
-            className="absolute right-4 top-4 h-8 w-8 p-0 text-[#7b7266] hover:text-[#1f1b16] hover:bg-[#efe9df]"
+            className="absolute right-4 top-4 h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </Button>
-          <Avatar className="h-16 w-16 mx-auto mb-3 border border-[#1f1b16]/10">
+          <Avatar className="mx-auto mb-3 h-16 w-16 border border-border">
             <AvatarImage
               src={user?.user_metadata?.avatar_url || "/placeholder.svg"}
               alt={user?.user_metadata?.full_name || "User"}
             />
-            <AvatarFallback className="text-base bg-[#efe9df] text-[#1f1b16] font-medium">
-              {user?.user_metadata?.full_name
-                ?.split(" ")
-                .map((n: string) => n[0])
-                .join("")
-                .toUpperCase() || "U"}
+            <AvatarFallback className="bg-secondary text-base font-medium text-foreground">
+              {initials}
             </AvatarFallback>
           </Avatar>
-          <CardTitle className="text-lg font-medium text-[#1f1b16]">
-            {formData.displayName || user?.user_metadata?.full_name || "Account"}
-          </CardTitle>
-          <CardDescription className="text-xs text-[#7b7266]">{user?.email}</CardDescription>
+          <CardTitle className="text-lg font-medium">{displayName || "Account"}</CardTitle>
+          <CardDescription className="text-xs text-muted-foreground">{user?.email}</CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-5">
-          <div className="space-y-3.5">
-            <div className="flex items-center gap-3">
-              <User className="h-4 w-4 text-[#7b7266] shrink-0" strokeWidth={1.5} />
-              <div className="flex-1 min-w-0">
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <User className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <div className="flex-1">
                 {isEditing ? (
                   <div className="space-y-1.5">
-                    <Label htmlFor="displayName" className="text-xs text-[#5e554a]">
+                    <Label htmlFor="displayName" className="text-xs text-muted-foreground">
                       Display name
                     </Label>
                     <Input
                       id="displayName"
-                      value={formData.displayName}
-                      onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
-                      className="h-9 bg-[#f7f4ee] border-[#1f1b16]/12"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="h-9"
                     />
                   </div>
                 ) : (
                   <div>
-                    <p className="text-xs text-[#7b7266]">Display name</p>
-                    <p className="text-sm font-medium text-[#1f1b16] truncate">
-                      {formData.displayName || "Not set"}
-                    </p>
+                    <p className="text-xs text-muted-foreground">Display name</p>
+                    <p className="text-sm font-medium text-foreground">{displayName || "Not set"}</p>
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <Mail className="h-4 w-4 text-[#7b7266] shrink-0" strokeWidth={1.5} />
-              <div className="flex-1 min-w-0">
-                <p className="text-xs text-[#7b7266]">Email</p>
-                <p className="text-sm font-medium text-[#1f1b16] truncate">{user?.email}</p>
+            <div className="flex items-start gap-3">
+              <Mail className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <div className="flex-1">
+                <p className="text-xs text-muted-foreground">Email</p>
+                <p className="text-sm font-medium text-foreground">{user?.email}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <Calendar className="h-4 w-4 text-[#7b7266] shrink-0" strokeWidth={1.5} />
-              <div className="flex-1 min-w-0">
-                <p className="text-xs text-[#7b7266]">Member since</p>
-                <p className="text-sm font-medium text-[#1f1b16]">
+            <div className="flex items-start gap-3">
+              <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+              <div className="flex-1">
+                <p className="text-xs text-muted-foreground">Member since</p>
+                <p className="text-sm font-medium text-foreground">
                   {user?.created_at ? formatDate(user.created_at) : "Recently joined"}
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="border-t border-[#1f1b16]/10 pt-4">
-            <p className="text-xs text-[#7b7266] mb-3">Generated items</p>
+          <div className="border-t border-border pt-4">
+            <p className="mb-3 text-xs font-medium text-muted-foreground">Generation totals</p>
             <div className="grid grid-cols-2 gap-3">
-              <div className="bg-[#f7f4ee] border border-[#1f1b16]/8 rounded-lg p-3">
-                <p className="text-2xl font-medium text-[#1f1b16] tabular-nums">
+              <div className="rounded-lg border border-border bg-secondary/40 p-3 text-center">
+                <p className="font-mono text-2xl font-medium tabular-nums text-foreground">
                   {loading ? "—" : stats.podcasts}
                 </p>
-                <p className="text-xs text-[#7b7266]">Podcasts</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Podcasts</p>
               </div>
-              <div className="bg-[#f7f4ee] border border-[#1f1b16]/8 rounded-lg p-3">
-                <p className="text-2xl font-medium text-[#1f1b16] tabular-nums">
+              <div className="rounded-lg border border-border bg-secondary/40 p-3 text-center">
+                <p className="font-mono text-2xl font-medium tabular-nums text-foreground">
                   {loading ? "—" : stats.presentations}
                 </p>
-                <p className="text-xs text-[#7b7266]">Presentations</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Presentations</p>
               </div>
             </div>
           </div>
 
-          <div className="flex gap-2 pt-2">
+          <div className="flex gap-2 pt-1">
             {isEditing ? (
               <>
-                <Button
-                  onClick={handleSave}
-                  disabled={isSaving}
-                  className="flex-1 h-9 bg-[#1f1b16] hover:bg-[#332d25] text-[#fdfbf7]"
-                >
-                  <Save className="h-4 w-4 mr-2" strokeWidth={1.5} />
+                <Button onClick={handleSave} disabled={isSaving} className="h-9 flex-1 gap-2">
+                  <Save className="h-4 w-4" strokeWidth={1.5} />
                   {isSaving ? "Saving..." : "Save changes"}
                 </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => setIsEditing(false)}
-                  className="h-9 border-[#1f1b16]/15 text-[#1f1b16]"
-                >
+                <Button variant="outline" onClick={() => setIsEditing(false)} disabled={isSaving} className="h-9">
                   Cancel
                 </Button>
               </>
             ) : (
-              <Button
-                variant="outline"
-                onClick={() => setIsEditing(true)}
-                className="flex-1 h-9 border-[#1f1b16]/15 text-[#1f1b16] hover:bg-[#efe9df]"
-              >
-                <Settings className="h-4 w-4 mr-2" strokeWidth={1.5} />
+              <Button variant="outline" onClick={() => setIsEditing(true)} className="h-9 flex-1 gap-2">
+                <Settings className="h-4 w-4" strokeWidth={1.5} />
                 Edit profile
               </Button>
             )}

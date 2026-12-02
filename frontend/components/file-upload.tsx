@@ -30,7 +30,7 @@ export function FileUpload({
   const validateFile = (file: File): string | null => {
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
     if (!isPdf) {
-      return "Upload a PDF file"
+      return "Please upload a PDF file"
     }
 
     const maxSize = 50 * 1024 * 1024
@@ -92,26 +92,29 @@ export function FileUpload({
 
   if (selectedFile) {
     return (
-      <div className="border border-[#1f1b16]/12 bg-[#efe9df]/50 rounded-xl p-5">
+      <div className="rounded-xl border border-border bg-secondary/50 p-5">
         <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-[#fdfbf7] border border-[#1f1b16]/10 rounded-lg shrink-0">
-              <FileText className="h-4 w-4 text-[#1d4ed8]" strokeWidth={1.5} />
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
+              <FileText className="h-5 w-5 text-primary" strokeWidth={1.5} />
             </div>
             <div className="min-w-0">
-              <p className="font-medium text-sm text-[#1f1b16] truncate">{selectedFile.name}</p>
-              <p className="text-xs font-mono text-[#7b7266] tabular-nums">{formatFileSize(selectedFile.size)}</p>
+              <p className="truncate text-sm font-medium text-foreground">{selectedFile.name}</p>
+              <p className="font-mono text-xs tabular-nums text-muted-foreground">
+                {formatFileSize(selectedFile.size)}
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-[#16a34a]" strokeWidth={1.5} />
             {!isUploading && (
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
                 onClick={onFileRemove}
                 aria-label="Remove file"
-                className="h-8 w-8 p-0 text-[#7b7266] hover:text-[#dc2626] hover:bg-[#fdfbf7]"
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
               >
                 <X className="h-4 w-4" strokeWidth={1.5} />
               </Button>
@@ -120,8 +123,8 @@ export function FileUpload({
         </div>
 
         {isUploading && (
-          <div className="space-y-2 mt-4">
-            <div className="flex justify-between text-xs text-[#5e554a] font-mono tabular-nums">
+          <div className="mt-4 space-y-2">
+            <div className="flex justify-between font-mono text-xs tabular-nums text-muted-foreground">
               <span>Uploading</span>
               <span>{uploadProgress}%</span>
             </div>
@@ -143,12 +146,12 @@ export function FileUpload({
             handleClick()
           }
         }}
-        className={`border border-dashed rounded-xl p-8 text-center transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] ${
+        className={`cursor-pointer rounded-xl border border-dashed p-8 text-center transition-colors ${
           dragActive
-            ? "border-[#1d4ed8] bg-[#1d4ed8]/5"
+            ? "border-primary bg-primary/5"
             : error
-              ? "border-[#dc2626]/50 bg-[#dc2626]/5"
-              : "border-[#1f1b16]/20 hover:border-[#1f1b16]/40 bg-[#f7f4ee]/60"
+              ? "border-destructive/50 bg-destructive/5"
+              : "border-border bg-secondary/30 hover:border-primary/50 hover:bg-secondary/50"
         }`}
         onDragEnter={handleDrag}
         onDragLeave={handleDrag}
@@ -157,13 +160,13 @@ export function FileUpload({
         onClick={handleClick}
       >
         <Upload
-          className={`h-5 w-5 mx-auto mb-3 ${error ? "text-[#dc2626]" : "text-[#7b7266]"}`}
+          className={`mx-auto mb-3 h-7 w-7 ${error ? "text-destructive" : "text-muted-foreground"}`}
           strokeWidth={1.5}
         />
-        <p className={`text-sm font-medium mb-1 ${error ? "text-[#dc2626]" : "text-[#1f1b16]"}`}>
+        <p className={`text-sm font-medium ${error ? "text-destructive" : "text-foreground"}`}>
           {dragActive ? "Drop PDF here" : "Drop a PDF here or click to browse"}
         </p>
-        <p className="text-xs text-[#7b7266] font-mono">PDF up to 50 MB</p>
+        <p className="mt-1 font-mono text-xs text-muted-foreground">PDF up to 50 MB</p>
         <Input
           ref={fileInputRef}
           type="file"
@@ -174,7 +177,7 @@ export function FileUpload({
       </div>
 
       {error && (
-        <Alert variant="destructive" className="bg-[#dc2626]/5 border-[#dc2626]/20 text-[#dc2626]">
+        <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" strokeWidth={1.5} />
           <AlertDescription>{error}</AlertDescription>
         </Alert>

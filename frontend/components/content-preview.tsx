@@ -17,11 +17,14 @@ interface ContentPreviewProps {
   onClose: () => void
 }
 
+function getDownloadExtension(type: string, url?: string): string {
+  if (type === "presentation") return "pptx"
+  if (url && url.toLowerCase().includes(".wav")) return "wav"
+  return "mp3"
+}
+
 export function ContentPreview({ item, onClose }: ContentPreviewProps) {
-  const getExtension = () => {
-    if (item.type === "presentation") return "pptx"
-    return item.download_url?.toLowerCase().endsWith(".wav") ? "wav" : "mp3"
-  }
+  const ext = getDownloadExtension(item.type, item.download_url)
 
   const handleDownload = () => {
     if (!item.download_url) {
@@ -29,59 +32,57 @@ export function ContentPreview({ item, onClose }: ContentPreviewProps) {
       return
     }
 
-    const link = document.createElement("a")
-    link.href = item.download_url
-    link.download = `${item.title}.${getExtension()}`
-    link.target = "_blank"
-    link.rel = "noopener noreferrer"
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    try {
+      const link = document.createElement("a")
+      link.href = item.download_url
+      link.download = `${item.title}.${ext}`
+      link.target = "_blank"
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    } catch (error) {
+      console.error("Download failed:", error)
+      toast.error("Download failed")
+    }
   }
 
   if (!item.download_url) {
     return (
-      <Card className="mt-4 bg-[#fdfbf7] border-[#1f1b16]/12 rounded-xl shadow-none">
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base font-medium text-[#1f1b16]">Download unavailable</CardTitle>
-            <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0 text-[#7b7266]">
-              <X className="h-4 w-4" strokeWidth={1.5} />
-            </Button>
-          </div>
+      <Card className="mt-4 border border-border bg-card">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+          <CardTitle className="text-base font-medium">Download unavailable</CardTitle>
+          <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
+            <X className="h-4 w-4" strokeWidth={1.5} />
+          </Button>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-[#5e554a]">Download is not available for this item.</p>
+          <p className="text-sm text-muted-foreground">No file is available for this item yet</p>
         </CardContent>
       </Card>
     )
   }
 
-  const ext = getExtension().toUpperCase()
-
   return (
-    <Card className="mt-4 bg-[#fdfbf7] border-[#1f1b16]/12 rounded-xl shadow-none">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base font-medium text-[#1f1b16]">
-            {item.type === "podcast" ? "Podcast ready" : "Presentation ready"}
-          </CardTitle>
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0 text-[#7b7266]">
-            <X className="h-4 w-4" strokeWidth={1.5} />
-          </Button>
-        </div>
+    <Card className="mt-4 border border-border bg-card">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+        <CardTitle className="text-base font-medium">
+          {item.type === "podcast" ? "Podcast ready" : "Presentation ready"}
+        </CardTitle>
+        <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
+          <X className="h-4 w-4" strokeWidth={1.5} />
+        </Button>
       </CardHeader>
       <CardContent className="space-y-4">
         <div>
-          <h3 className="font-medium text-sm text-[#1f1b16]">{item.title}</h3>
-          <p className="text-xs font-mono text-[#7b7266] tabular-nums mt-0.5">
+          <h3 className="text-sm font-medium text-foreground">{item.title}</h3>
+          <p className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
             {item.type === "podcast" ? item.duration || "Audio" : `${item.slides || "—"} slides`}
           </p>
         </div>
 
-        <Button onClick={handleDownload} className="w-full h-9 bg-[#1d4ed8] hover:bg-[#1e40af] text-[#fdfbf7]">
-          <Download className="h-4 w-4 mr-2" strokeWidth={1.5} />
-          Download {ext}
+        <Button onClick={handleDownload} className="h-9 w-full gap-2">
+          <Download className="h-4 w-4" strokeWidth={1.5} />
+          Download {ext.toUpperCase()}
         </Button>
       </CardContent>
     </Card>

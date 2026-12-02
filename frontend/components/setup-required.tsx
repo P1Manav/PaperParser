@@ -15,105 +15,92 @@ export function SetupRequired() {
     setTimeout(() => setCopied(null), 2000)
   }
 
-  const envTemplate = `# Supabase Configuration
-NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+  const envTemplate = `NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here
-
-# Backend API URL
 NEXT_PUBLIC_API_URL=http://localhost:5000`
 
   return (
-    <div className="min-h-screen bg-[#f7f4ee] flex items-center justify-center p-6">
-      <div className="max-w-xl w-full">
-        <Card className="bg-[#fdfbf7] border-[#1f1b16]/12 rounded-2xl shadow-none">
-          <CardHeader className="pb-4">
-            <div className="flex items-center gap-2.5 mb-2">
+    <div className="flex min-h-screen items-center justify-center bg-background p-6">
+      <div className="w-full max-w-xl">
+        <Card className="border border-border bg-card">
+          <CardHeader>
+            <div className="flex items-center gap-2.5">
               <AlertTriangle className="h-5 w-5 text-[#b45309]" strokeWidth={1.5} />
-              <CardTitle className="text-xl font-medium text-[#1f1b16]">Setup required</CardTitle>
+              <CardTitle className="text-xl font-medium">Environment setup required</CardTitle>
             </div>
-            <CardDescription className="text-sm text-[#5e554a]">
-              Supabase environment variables are missing. Add them to continue.
+            <CardDescription className="text-sm text-muted-foreground">
+              Supabase environment variables are missing in frontend/.env.local
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            <Alert className="bg-[#efe9df]/60 border-[#1f1b16]/10 text-[#1f1b16]">
-              <AlertTriangle className="h-4 w-4 text-[#b45309]" strokeWidth={1.5} />
-              <AlertDescription className="text-xs leading-5">
-                Required keys: <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-                <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>
+            <Alert>
+              <AlertTriangle className="h-4 w-4" strokeWidth={1.5} />
+              <AlertDescription className="text-sm">
+                Required keys: <code className="font-mono text-xs">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
+                <code className="font-mono text-xs">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>
               </AlertDescription>
             </Alert>
 
-            <div className="space-y-4">
-              <h3 className="text-sm font-medium text-[#1f1b16]">Setup steps</h3>
+            <div className="space-y-4 text-sm">
+              <div className="flex items-start gap-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-secondary font-mono text-xs font-medium text-foreground">
+                  1
+                </span>
+                <div>
+                  <p className="font-medium text-foreground">Create a Supabase project</p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    Open{" "}
+                    <a
+                      href="https://supabase.com"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+                    >
+                      supabase.com
+                      <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                    </a>{" "}
+                    and copy your project URL and anon key from Project Settings
+                  </p>
+                </div>
+              </div>
 
-              <div className="space-y-3.5 text-sm">
-                <div className="flex items-start gap-3">
-                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">01</span>
-                  <div>
-                    <p className="font-medium text-[#1f1b16]">Create a Supabase project</p>
-                    <p className="text-xs text-[#5e554a] mt-0.5">
-                      Open{" "}
-                      <a
-                        href="https://supabase.com"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#1d4ed8] hover:underline inline-flex items-center gap-1"
-                      >
-                        supabase.com
-                        <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
-                      </a>{" "}
-                      and create a project.
-                    </p>
+              <div className="flex items-start gap-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-secondary font-mono text-xs font-medium text-foreground">
+                  2
+                </span>
+                <div className="flex-1">
+                  <p className="font-medium text-foreground">Add values to frontend/.env.local</p>
+                  <div className="relative mt-2">
+                    <pre className="overflow-x-auto rounded-lg border border-border bg-secondary/60 p-3 font-mono text-xs text-foreground">
+                      <code>{envTemplate}</code>
+                    </pre>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="absolute right-2 top-2 h-7 w-7 p-0"
+                      onClick={() => copyToClipboard(envTemplate, "env")}
+                      aria-label="Copy environment template"
+                    >
+                      {copied === "env" ? (
+                        <Check className="h-3.5 w-3.5 text-[#16a34a]" strokeWidth={1.5} />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.5} />
+                      )}
+                    </Button>
                   </div>
                 </div>
+              </div>
 
-                <div className="flex items-start gap-3">
-                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">02</span>
-                  <div>
-                    <p className="font-medium text-[#1f1b16]">Copy project credentials</p>
-                    <p className="text-xs text-[#5e554a] mt-0.5">
-                      Find your URL and anon key under Project Settings → API.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">03</span>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-[#1f1b16]">Create .env.local</p>
-                    <p className="text-xs text-[#5e554a] mt-0.5 mb-2">
-                      Add the template below to <code className="font-mono">frontend/.env.local</code>
-                    </p>
-                    <div className="relative">
-                      <pre className="bg-[#f7f4ee] border border-[#1f1b16]/10 p-3 rounded-lg text-xs font-mono overflow-x-auto text-[#1f1b16]">
-                        <code>{envTemplate}</code>
-                      </pre>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="absolute top-2 right-2 h-7 w-7 p-0 text-[#7b7266] hover:text-[#1f1b16]"
-                        onClick={() => copyToClipboard(envTemplate, "env")}
-                        aria-label="Copy environment template"
-                      >
-                        {copied === "env" ? (
-                          <Check className="h-3.5 w-3.5 text-[#16a34a]" strokeWidth={1.5} />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        )}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">04</span>
-                  <div>
-                    <p className="font-medium text-[#1f1b16]">Restart the dev server</p>
-                    <p className="text-xs text-[#5e554a] mt-0.5">
-                      Run <code className="font-mono">npm run dev</code> to load the variables.
-                    </p>
-                  </div>
+              <div className="flex items-start gap-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-secondary font-mono text-xs font-medium text-foreground">
+                  3
+                </span>
+                <div>
+                  <p className="font-medium text-foreground">Restart the development server</p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    Run <code className="font-mono text-xs">npm run dev</code> after saving the file
+                  </p>
                 </div>
               </div>
             </div>

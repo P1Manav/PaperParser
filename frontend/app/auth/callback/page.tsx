@@ -38,10 +38,10 @@ export default function AuthCallback() {
   }, [router])
 
   return (
-    <div className="min-h-screen bg-[#f7f4ee] flex items-center justify-center">
+    <div className="flex min-h-screen items-center justify-center bg-background">
       <div className="text-center">
-        <div className="animate-spin rounded-full h-6 w-6 border-2 border-[#1f1b16]/20 border-t-[#1f1b16] mx-auto" />
-        <p className="mt-3 text-sm text-[#5e554a]">Completing sign in</p>
+        <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <p className="mt-4 text-sm text-muted-foreground">Completing sign in</p>
       </div>
     </div>
   )

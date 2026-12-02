@@ -1,8 +1,9 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Download, Headphones, Presentation, Search, Trash2 } from "lucide-react"
@@ -13,20 +14,22 @@ interface DashboardProps {
   user: any
 }
 
+function getDownloadExtension(item: GenerationStatus): string {
+  if (item.type === "presentation") return "pptx"
+  if (item.download_url?.toLowerCase().includes(".wav") || item.settings?.quality === "high") return "wav"
+  return "mp3"
+}
+
 export function DashboardSection({ user }: DashboardProps) {
   const [searchTerm, setSearchTerm] = useState("")
   const [filterType, setFilterType] = useState<"all" | "podcast" | "presentation">("all")
   const [history, setHistory] = useState<GenerationStatus[]>([])
   const [loading, setLoading] = useState(true)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (user?.id) {
-      loadUserGenerations()
-    }
-  }, [user])
-
-  const loadUserGenerations = async () => {
+  const loadUserGenerations = useCallback(async () => {
+    if (!user?.id) return
     try {
       setLoading(true)
       const generations = await getUserGenerations(user.id)
@@ -37,7 +40,11 @@ export function DashboardSection({ user }: DashboardProps) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [user?.id])
+
+  useEffect(() => {
+    loadUserGenerations()
+  }, [loadUserGenerations])
 
   const filteredHistory = history.filter((item) => {
     const matchesSearch = item.title.toLowerCase().includes(searchTerm.toLowerCase())
@@ -45,37 +52,30 @@ export function DashboardSection({ user }: DashboardProps) {
     return matchesSearch && matchesFilter
   })
 
-  const getDownloadExtension = (item: GenerationStatus) => {
-    if (item.type === "presentation") return "pptx"
-    if (item.download_url?.toLowerCase().endsWith(".wav") || item.settings?.quality === "high") {
-      return "wav"
-    }
-    return "mp3"
-  }
-
   const handleDownload = (item: GenerationStatus) => {
     if (!item.download_url) {
       toast.error("Download URL not available")
       return
     }
 
-    const link = document.createElement("a")
-    link.href = item.download_url
-    link.download = `${item.title}.${getDownloadExtension(item)}`
-    link.target = "_blank"
-    link.rel = "noopener noreferrer"
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    try {
+      const ext = getDownloadExtension(item)
+      const link = document.createElement("a")
+      link.href = item.download_url
+      link.download = `${item.title}.${ext}`
+      link.target = "_blank"
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    } catch (error) {
+      console.error("Download failed:", error)
+      toast.error("Download failed")
+    }
   }
 
   const handleDelete = async (id: string) => {
-    if (confirmDeleteId !== id) {
-      setConfirmDeleteId(id)
-      return
-    }
-
     try {
+      setDeletingId(id)
       await deleteGeneration(id, user.id)
       setHistory((prev) => prev.filter((item) => item.id !== id))
       setConfirmDeleteId(null)
@@ -83,34 +83,37 @@ export function DashboardSection({ user }: DashboardProps) {
     } catch (error) {
       console.error("Delete failed:", error)
       toast.error("Could not delete generation")
+    } finally {
+      setDeletingId(null)
     }
   }
 
-  const getStatusLabel = (status: string) => {
+  const getStatusBadge = (status: string) => {
     switch (status) {
       case "completed":
         return (
-          <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#16a34a]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#16a34a]" />
+          <Badge variant="secondary" className="bg-[#16a34a]/10 font-normal text-[#16a34a] hover:bg-[#16a34a]/10">
             Completed
-          </span>
+          </Badge>
         )
       case "processing":
         return (
-          <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#b45309]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#b45309]" />
+          <Badge variant="secondary" className="bg-[#b45309]/10 font-normal text-[#b45309] hover:bg-[#b45309]/10">
             Processing
-          </span>
+          </Badge>
         )
       case "failed":
         return (
-          <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[#dc2626]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#dc2626]" />
+          <Badge variant="secondary" className="bg-destructive/10 font-normal text-destructive hover:bg-destructive/10">
             Failed
-          </span>
+          </Badge>
         )
       default:
-        return <span className="text-xs font-mono text-[#7b7266]">{status}</span>
+        return (
+          <Badge variant="secondary" className="font-normal">
+            {status}
+          </Badge>
+        )
     }
   }
 
@@ -131,11 +134,11 @@ export function DashboardSection({ user }: DashboardProps) {
 
   if (loading) {
     return (
-      <section className="py-16 bg-[#f7f4ee] min-h-[calc(100vh-4rem)]">
-        <div className="max-w-[1200px] mx-auto px-6">
-          <div className="py-24 text-center">
-            <div className="animate-spin rounded-full h-6 w-6 border-2 border-[#1f1b16]/20 border-t-[#1f1b16] mx-auto" />
-            <p className="mt-3 text-sm text-[#5e554a]">Loading dashboard</p>
+      <section className="min-h-[calc(100vh-4rem)] bg-background py-12">
+        <div className="mx-auto max-w-6xl px-6">
+          <div className="flex flex-col items-center justify-center py-20">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <p className="mt-4 text-sm text-muted-foreground">Loading dashboard</p>
           </div>
         </div>
       </section>
@@ -143,88 +146,87 @@ export function DashboardSection({ user }: DashboardProps) {
   }
 
   return (
-    <section className="py-12 bg-[#f7f4ee] min-h-[calc(100vh-4rem)]">
-      <div className="max-w-[1200px] mx-auto px-6 space-y-8">
+    <section className="min-h-[calc(100vh-4rem)] bg-background py-10">
+      <div className="mx-auto max-w-6xl space-y-8 px-6">
         <div>
-          <h1 className="text-2xl font-medium tracking-[-0.01em] text-[#1f1b16] mb-1">Dashboard</h1>
-          <p className="text-sm text-[#5e554a]">Generated podcasts and presentations</p>
+          <h1 className="text-2xl font-medium tracking-[-0.01em] text-foreground md:text-3xl">Dashboard</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Generated podcasts and slide decks for {user?.email}
+          </p>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
-            <CardHeader className="pb-2 pt-5 px-5">
-              <CardTitle className="text-xs font-normal text-[#7b7266]">Total</CardTitle>
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Card className="border border-border bg-card shadow-none">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-xs font-normal text-muted-foreground">Total generated</CardTitle>
             </CardHeader>
-            <CardContent className="px-5 pb-5">
-              <div className="text-[28px] leading-none font-medium text-[#1f1b16] tabular-nums">{stats.total}</div>
+            <CardContent>
+              <div className="font-mono text-3xl font-medium tabular-nums text-foreground">{stats.total}</div>
             </CardContent>
           </Card>
 
-          <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
-            <CardHeader className="pb-2 pt-5 px-5">
-              <CardTitle className="text-xs font-normal text-[#7b7266]">Podcasts</CardTitle>
+          <Card className="border border-border bg-card shadow-none">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-xs font-normal text-muted-foreground">Podcasts</CardTitle>
             </CardHeader>
-            <CardContent className="px-5 pb-5">
-              <div className="text-[28px] leading-none font-medium text-[#1f1b16] tabular-nums">{stats.podcasts}</div>
+            <CardContent>
+              <div className="font-mono text-3xl font-medium tabular-nums text-foreground">{stats.podcasts}</div>
             </CardContent>
           </Card>
 
-          <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
-            <CardHeader className="pb-2 pt-5 px-5">
-              <CardTitle className="text-xs font-normal text-[#7b7266]">Presentations</CardTitle>
+          <Card className="border border-border bg-card shadow-none">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-xs font-normal text-muted-foreground">Presentations</CardTitle>
             </CardHeader>
-            <CardContent className="px-5 pb-5">
-              <div className="text-[28px] leading-none font-medium text-[#1f1b16] tabular-nums">
-                {stats.presentations}
-              </div>
+            <CardContent>
+              <div className="font-mono text-3xl font-medium tabular-nums text-foreground">{stats.presentations}</div>
             </CardContent>
           </Card>
 
-          <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
-            <CardHeader className="pb-2 pt-5 px-5">
-              <CardTitle className="text-xs font-normal text-[#7b7266]">In progress</CardTitle>
+          <Card className="border border-border bg-card shadow-none">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-xs font-normal text-muted-foreground">In progress</CardTitle>
             </CardHeader>
-            <CardContent className="px-5 pb-5">
-              <div className="text-[28px] leading-none font-medium text-[#1d4ed8] tabular-nums">
+            <CardContent>
+              <div
+                className={`font-mono text-3xl font-medium tabular-nums ${
+                  stats.processing > 0 ? "text-primary" : "text-foreground"
+                }`}
+              >
                 {stats.processing}
               </div>
             </CardContent>
           </Card>
         </div>
 
-        {/* History Table */}
-        <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
-          <CardHeader className="px-6 pt-6 pb-4">
-            <CardTitle className="text-base font-medium text-[#1f1b16]">History</CardTitle>
-            <CardDescription className="text-xs text-[#7b7266]">
-              Download or remove generated files
+        <Card className="border border-border bg-card shadow-none">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-lg font-medium">History</CardTitle>
+            <CardDescription className="text-sm text-muted-foreground">
+              Search, filter, or download completed outputs
             </CardDescription>
           </CardHeader>
-          <CardContent className="px-6 pb-6">
-            <div className="flex flex-col md:flex-row gap-3 mb-5">
-              <div className="relative flex-1">
+          <CardContent className="space-y-4">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="relative flex-1 md:max-w-sm">
                 <Search
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#7b7266] h-4 w-4"
+                  className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                   strokeWidth={1.5}
                 />
                 <Input
                   placeholder="Search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-9 h-9 bg-[#f7f4ee] border-[#1f1b16]/12 text-sm text-[#1f1b16] placeholder:text-[#7b7266]"
+                  className="h-9 bg-background pl-9 text-sm"
                 />
               </div>
-              <div className="flex gap-2">
+
+              <div className="flex items-center gap-2">
                 <Button
                   variant={filterType === "all" ? "default" : "outline"}
                   onClick={() => setFilterType("all")}
                   size="sm"
-                  className={
-                    filterType === "all"
-                      ? "h-9 bg-[#1f1b16] text-[#fdfbf7] hover:bg-[#332d25]"
-                      : "h-9 border-[#1f1b16]/12 text-[#5e554a] hover:bg-[#efe9df]"
-                  }
+                  className="h-9 text-xs"
                 >
                   All
                 </Button>
@@ -232,88 +234,88 @@ export function DashboardSection({ user }: DashboardProps) {
                   variant={filterType === "podcast" ? "default" : "outline"}
                   onClick={() => setFilterType("podcast")}
                   size="sm"
-                  className={
-                    filterType === "podcast"
-                      ? "h-9 bg-[#1f1b16] text-[#fdfbf7] hover:bg-[#332d25]"
-                      : "h-9 border-[#1f1b16]/12 text-[#5e554a] hover:bg-[#efe9df]"
-                  }
+                  className="h-9 gap-1.5 text-xs"
                 >
-                  <Headphones className="h-4 w-4 mr-1.5" strokeWidth={1.5} />
+                  <Headphones className="h-3.5 w-3.5" strokeWidth={1.5} />
                   Podcasts
                 </Button>
                 <Button
                   variant={filterType === "presentation" ? "default" : "outline"}
                   onClick={() => setFilterType("presentation")}
                   size="sm"
-                  className={
-                    filterType === "presentation"
-                      ? "h-9 bg-[#1f1b16] text-[#fdfbf7] hover:bg-[#332d25]"
-                      : "h-9 border-[#1f1b16]/12 text-[#5e554a] hover:bg-[#efe9df]"
-                  }
+                  className="h-9 gap-1.5 text-xs"
                 >
-                  <Presentation className="h-4 w-4 mr-1.5" strokeWidth={1.5} />
+                  <Presentation className="h-3.5 w-3.5" strokeWidth={1.5} />
                   Presentations
                 </Button>
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#1f1b16]/10 overflow-x-auto">
+            <div className="overflow-hidden rounded-lg border border-border">
               <Table>
                 <TableHeader>
-                  <TableRow className="bg-[#efe9df]/50 hover:bg-[#efe9df]/50 border-b border-[#1f1b16]/10">
-                    <TableHead className="text-xs font-medium text-[#5e554a]">Title</TableHead>
-                    <TableHead className="text-xs font-medium text-[#5e554a]">Type</TableHead>
-                    <TableHead className="text-xs font-medium text-[#5e554a]">Status</TableHead>
-                    <TableHead className="text-xs font-medium text-[#5e554a]">Created</TableHead>
-                    <TableHead className="text-xs font-medium text-[#5e554a]">Details</TableHead>
-                    <TableHead className="text-xs font-medium text-[#5e554a] text-right">Actions</TableHead>
+                  <TableRow className="bg-secondary/50 hover:bg-secondary/50">
+                    <TableHead className="font-medium text-muted-foreground">Paper</TableHead>
+                    <TableHead className="font-medium text-muted-foreground">Format</TableHead>
+                    <TableHead className="font-medium text-muted-foreground">Status</TableHead>
+                    <TableHead className="font-medium text-muted-foreground">Created</TableHead>
+                    <TableHead className="font-medium text-muted-foreground">Configuration</TableHead>
+                    <TableHead className="text-right font-medium text-muted-foreground">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredHistory.map((item) => (
-                    <TableRow
-                      key={item.id}
-                      className="border-b border-[#1f1b16]/8 hover:bg-[#efe9df]/35 transition-colors duration-150"
-                    >
+                    <TableRow key={item.id} className="hover:bg-secondary/30">
                       <TableCell>
-                        <div className="max-w-[260px]">
-                          <div className="font-medium text-sm text-[#1f1b16] truncate">{item.title}</div>
-                          <div className="text-xs font-mono text-[#7b7266] truncate">{item.original_file_name}</div>
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-foreground">{item.title}</div>
+                          <div className="truncate font-mono text-xs text-muted-foreground">
+                            {item.original_file_name}
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-2 text-sm text-[#5e554a]">
+                        <div className="flex items-center gap-2 text-sm text-foreground">
                           {item.type === "podcast" ? (
-                            <Headphones className="h-4 w-4 text-[#7b7266]" strokeWidth={1.5} />
+                            <Headphones className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
                           ) : (
-                            <Presentation className="h-4 w-4 text-[#7b7266]" strokeWidth={1.5} />
+                            <Presentation className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
                           )}
                           <span className="capitalize">{item.type}</span>
                         </div>
                       </TableCell>
-                      <TableCell>{getStatusLabel(item.status)}</TableCell>
-                      <TableCell className="text-xs font-mono text-[#5e554a] tabular-nums whitespace-nowrap">
+                      <TableCell>{getStatusBadge(item.status)}</TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
                         {formatDate(item.created_at)}
                       </TableCell>
-                      <TableCell>
-                        <div className="text-xs text-[#5e554a] space-y-0.5 font-mono">
-                          {item.type === "presentation" && (
+                      <TableCell className="text-xs text-muted-foreground">
+                        {item.type === "presentation" ? (
+                          <div className="space-y-0.5 font-mono tabular-nums">
                             <div>
-                              {item.settings?.length === "short" && "5–8 slides"}
-                              {item.settings?.length === "medium" && "10–15 slides"}
-                              {item.settings?.length === "long" && "20–30 slides"}
-                              {!item.settings?.length && item.slides && `${item.slides} slides`}
-                              {item.settings?.template && ` · Template ${item.settings.template}`}
+                              {item.settings?.length === "short"
+                                ? "5-8 slides"
+                                : item.settings?.length === "medium"
+                                  ? "10-15 slides"
+                                  : item.settings?.length === "long"
+                                    ? "20-30 slides"
+                                    : `${item.slides || "—"} slides`}
                             </div>
-                          )}
-                          {item.type === "podcast" && (
-                            <div>
-                              {item.settings?.AlexVoice || "Alex"} & {item.settings?.AveryVoice || "Avery"}
-                              {item.settings?.quality &&
-                                ` · ${item.settings.quality === "high" ? "WAV" : "MP3"}`}
-                            </div>
-                          )}
-                        </div>
+                            {item.settings?.template && <div>Template {item.settings.template}</div>}
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5">
+                            {item.settings?.AlexVoice && item.settings?.AveryVoice && (
+                              <div>
+                                {item.settings.AlexVoice} / {item.settings.AveryVoice}
+                              </div>
+                            )}
+                            {item.settings?.quality && (
+                              <div className="font-mono">
+                                {item.settings.quality === "high" ? "High (WAV)" : "Low (MP3)"}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
@@ -323,31 +325,44 @@ export function DashboardSection({ user }: DashboardProps) {
                               size="sm"
                               onClick={() => handleDownload(item)}
                               title="Download"
-                              className="h-8 px-2.5 text-[#1f1b16] hover:bg-[#efe9df]"
+                              className="h-8 w-8 p-0 text-foreground hover:bg-secondary"
                             >
                               <Download className="h-4 w-4" strokeWidth={1.5} />
                             </Button>
                           )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDelete(item.id)}
-                            onBlur={() => {
-                              if (confirmDeleteId === item.id) setConfirmDeleteId(null)
-                            }}
-                            title={confirmDeleteId === item.id ? "Click again to confirm" : "Delete"}
-                            className={`h-8 px-2.5 ${
-                              confirmDeleteId === item.id
-                                ? "bg-[#dc2626] text-[#fdfbf7] hover:bg-[#b91c1c]"
-                                : "text-[#7b7266] hover:text-[#dc2626] hover:bg-[#efe9df]"
-                            }`}
-                          >
-                            {confirmDeleteId === item.id ? (
-                              <span className="text-xs font-medium">Confirm</span>
-                            ) : (
+
+                          {confirmDeleteId === item.id ? (
+                            <div className="flex items-center gap-1">
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                disabled={deletingId === item.id}
+                                onClick={() => handleDelete(item.id)}
+                                className="h-7 px-2 text-xs"
+                              >
+                                {deletingId === item.id ? "..." : "Delete"}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={deletingId === item.id}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="h-7 px-2 text-xs"
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              title="Delete"
+                              className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                            >
                               <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                            )}
-                          </Button>
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -357,10 +372,10 @@ export function DashboardSection({ user }: DashboardProps) {
             </div>
 
             {filteredHistory.length === 0 && (
-              <div className="text-center py-10 text-sm text-[#7b7266]">
+              <div className="py-10 text-center text-sm text-muted-foreground">
                 {searchTerm || filterType !== "all"
-                  ? "No matching items"
-                  : "No generated content yet. Upload a paper to begin."}
+                  ? "No items match your current filter"
+                  : "No generated content yet. Upload a PDF to begin"}
               </div>
             )}
           </CardContent>
