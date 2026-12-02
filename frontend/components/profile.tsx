@@ -77,7 +77,7 @@ export function Profile({ user, onClose }: ProfileProps) {
       .toUpperCase() || "U"
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-4 backdrop-blur-sm">
       <Card className="w-full max-w-md border border-border bg-card shadow-lg">
         <CardHeader className="relative pb-4 text-center">
           <Button

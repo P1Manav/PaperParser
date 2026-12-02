@@ -266,7 +266,7 @@ export default function PaperParserLanding() {
 
               {/* Product Moment: Paper-to-Output Preview */}
               <div className="lg:col-span-6">
-                <div className="rounded-2xl border border-border bg-card p-5 shadow-xs">
+                <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
                   <div className="flex items-center justify-between border-b border-border pb-4">
                     <div className="flex items-center gap-3">
                       <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-secondary">
