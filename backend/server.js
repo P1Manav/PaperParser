@@ -2,179 +2,189 @@ require("dotenv").config()
 const express = require("express")
 const multer = require("multer")
 const path = require("path")
-const { exec } = require("child_process")
+const { spawn, execFileSync } = require("child_process")
 const cors = require("cors")
 const fs = require("fs")
 const { createClient } = require("@supabase/supabase-js")
+
 const app = express()
+
+const allowedOrigins = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "https://paperparser.vercel.app",
+  /\.vercel\.app$/,
+  /\.code\.run$/,
+]
+
+if (process.env.FRONTEND_URL) {
+  allowedOrigins.push(process.env.FRONTEND_URL.replace(/\/$/, ""))
+}
+
 const corsOptions = {
-  origin: [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "https://paperparser.vercel.app/", 
-    /\.vercel\.app$/, 
-    /\.code\.run$/,
-  ],
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true)
+    const isAllowed = allowedOrigins.some((allowed) =>
+      allowed instanceof RegExp ? allowed.test(origin) : allowed === origin,
+    )
+    if (isAllowed) {
+      callback(null, true)
+    } else {
+      callback(new Error("Not allowed by CORS"))
+    }
+  },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: [
-    "Content-Type",
-    "Authorization",
-    "X-Requested-With",
-    "Accept",
-    "Origin",
-    "Access-Control-Request-Method",
-    "Access-Control-Request-Headers",
-    "Access-Control-Allow-Origin",
-  ],
-  exposedHeaders: ["Content-Length", "X-Foo", "X-Bar"],
-  maxAge: 86400, // 24 hours
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "Origin"],
+  exposedHeaders: ["Content-Length"],
+  maxAge: 86400,
 }
 
 app.use(cors(corsOptions))
-
-// Handle preflight requests
 app.options("*", cors(corsOptions))
-
-// Additional middleware for handling CORS and requests
-app.use((req, res, next) => {
-  // Set CORS headers manually as backup
-  res.header("Access-Control-Allow-Origin", req.headers.origin || "*")
-  res.header("Access-Control-Allow-Credentials", "true")
-  res.header("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS")
-  res.header(
-    "Access-Control-Allow-Headers",
-    "Origin,X-Requested-With,Content-Type,Accept,Authorization,Cache-Control,Pragma",
-  )
-
-  // Handle preflight
-  if (req.method === "OPTIONS") {
-    res.sendStatus(200)
-  } else {
-    next()
-  }
-})
-
 app.use(express.json())
-
 
 // Supabase configuration
 const supabaseUrl = process.env.SUPABASE_URL
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
-// Validate Supabase configuration
 if (!supabaseUrl || !supabaseServiceKey) {
-  console.error(" Missing Supabase configuration!")
-  console.error("Please set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your .env file")
+  console.error("Missing Supabase configuration: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required")
   process.exit(1)
 }
-console.log(" Supabase configured successfully")
 
 const supabase = createClient(supabaseUrl, supabaseServiceKey)
+
+// Resolve Python executable across Windows, macOS, and Linux/Docker
+function resolvePythonBin() {
+  const candidates = [process.env.PYTHON_BIN, "python", "python3", "py"].filter(Boolean)
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ["--version"], { stdio: "ignore" })
+      return bin
+    } catch {
+      // Try next candidate
+    }
+  }
+  return "python"
+}
+
+const PYTHON_BIN = resolvePythonBin()
 
 // Directory setup
 const uploadDir = path.join(__dirname, "uploads")
 const scriptsDir = path.join(__dirname, "scripts")
 const outputDir = path.join(__dirname, "outputs")
 
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true })
-if (!fs.existsSync(scriptsDir)) fs.mkdirSync(scriptsDir, { recursive: true })
-if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true })
+for (const dir of [uploadDir, scriptsDir, outputDir]) {
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+}
 
 app.use("/outputs", express.static(outputDir))
 
 // Multer configuration
+const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50 MB
+
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
+  destination: (_req, _file, cb) => {
     cb(null, uploadDir)
   },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname)
-    cb(null, Date.now() + ext)
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase() || ".pdf"
+    cb(null, `${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`)
   },
 })
 
 const upload = multer({
-  storage: storage,
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype !== "application/pdf") {
+  storage,
+  limits: { fileSize: MAX_FILE_SIZE },
+  fileFilter: (_req, file, cb) => {
+    const isPdfMime = file.mimetype === "application/pdf"
+    const isPdfExt = path.extname(file.originalname).toLowerCase() === ".pdf"
+    if (!isPdfMime && !isPdfExt) {
       return cb(new Error("Only PDF files are allowed"), false)
     }
     cb(null, true)
   },
 })
 
-// Helper functions
+// Validation constants
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const VALID_LENGTHS = new Set(["short", "medium", "long"])
+const VALID_QUALITIES = new Set(["low", "high"])
+const VALID_VOICES = new Set([
+  "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede",
+  "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina",
+  "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar",
+  "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia",
+  "Sadaltager", "Sulafat",
+])
+
 function getContentType(fileName) {
   const ext = path.extname(fileName).toLowerCase()
   const contentTypes = {
     ".pdf": "application/pdf",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
   }
   return contentTypes[ext] || "application/octet-stream"
 }
 
-async function uploadToSupabaseStorage(filePath, fileName, bucket = "processed-files") {
+function safeUnlink(filePath) {
+  if (!filePath) return
   try {
-    const fileBuffer = fs.readFileSync(filePath)
-    const { data, error } = await supabase.storage.from(bucket).upload(fileName, fileBuffer, {
-      contentType: getContentType(fileName),
-      upsert: true,
-    })
-
-    if (error) throw error
-
-    const {
-      data: { publicUrl },
-    } = supabase.storage.from(bucket).getPublicUrl(fileName)
-
-    return publicUrl
-  } catch (error) {
-    console.error("Error uploading to Supabase Storage:", error)
-    throw error
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+  } catch (err) {
+    console.warn(`Could not clean up file ${filePath}:`, err.message)
   }
+}
+
+async function uploadToSupabaseStorage(filePath, fileName, bucket = "processed-files") {
+  const fileBuffer = fs.readFileSync(filePath)
+  const { error } = await supabase.storage.from(bucket).upload(fileName, fileBuffer, {
+    contentType: getContentType(fileName),
+    upsert: true,
+  })
+
+  if (error) throw error
+
+  const {
+    data: { publicUrl },
+  } = supabase.storage.from(bucket).getPublicUrl(fileName)
+
+  return publicUrl
 }
 
 async function saveGenerationRecord(userId, generationData) {
-  try {
-    const { data, error } = await supabase
-      .from("generations")
-      .insert({
-        user_id: userId,
-        ...generationData,
-        created_at: new Date().toISOString(),
-      })
-      .select()
-      .single()
+  const { data, error } = await supabase
+    .from("generations")
+    .insert({
+      user_id: userId,
+      ...generationData,
+      created_at: new Date().toISOString(),
+    })
+    .select()
+    .single()
 
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error("Error saving generation record:", error)
-    throw error
-  }
+  if (error) throw error
+  return data
 }
 
 async function updateGenerationStatus(generationId, status, additionalData = {}) {
-  try {
-    const { data, error } = await supabase
-      .from("generations")
-      .update({
-        status,
-        ...additionalData,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", generationId)
-      .select()
-      .single()
+  const { data, error } = await supabase
+    .from("generations")
+    .update({
+      status,
+      ...additionalData,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", generationId)
+    .select()
+    .single()
 
-    if (error) throw error
-    return data
-  } catch (error) {
-    console.error("Error updating generation status:", error)
-    throw error
-  }
+  if (error) throw error
+  return data
 }
 
 function isActualError(stderr) {
@@ -190,201 +200,225 @@ function isActualError(stderr) {
   ]
 
   const lines = stderr.split("\n").filter((line) => line.trim())
-  const errorLines = lines.filter((line) => {
-    return !warningPatterns.some((pattern) => pattern.test(line))
-  })
+  const errorLines = lines.filter((line) => !warningPatterns.some((pattern) => pattern.test(line)))
 
   return errorLines.length > 0
+}
+
+function runPythonScript(scriptPath, args, timeoutMs = 15 * 60 * 1000) {
+  return new Promise((resolve) => {
+    const child = spawn(PYTHON_BIN, [scriptPath, ...args], {
+      cwd: scriptsDir,
+      env: process.env,
+    })
+
+    let stdout = ""
+    let stderr = ""
+    let timedOut = false
+    const MAX_LOG = 20000
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill("SIGTERM")
+    }, timeoutMs)
+
+    child.stdout.on("data", (chunk) => {
+      stdout = (stdout + chunk.toString()).slice(-MAX_LOG)
+    })
+
+    child.stderr.on("data", (chunk) => {
+      stderr = (stderr + chunk.toString()).slice(-MAX_LOG)
+    })
+
+    child.on("error", (err) => {
+      clearTimeout(timer)
+      resolve({ code: 1, stdout, stderr: `${stderr}\n${err.message}`.trim(), timedOut })
+    })
+
+    child.on("close", (code) => {
+      clearTimeout(timer)
+      resolve({ code: code ?? 1, stdout, stderr, timedOut })
+    })
+  })
 }
 
 // Main upload and processing endpoint
 app.post("/api/upload", upload.single("file"), async (req, res) => {
   let generationId = null
+  const uploadedFilePath = req.file ? path.join(uploadDir, req.file.filename) : null
 
   try {
-    if (!req.file) {
+    if (!req.file || !uploadedFilePath) {
       return res.status(400).json({ error: "No file uploaded" })
     }
 
-    const uploadedFilePath = path.join(uploadDir, req.file.filename)
     const { outputType, settings, userId } = req.body
 
-    // Validate required fields
     if (!outputType || !userId) {
+      safeUnlink(uploadedFilePath)
       return res.status(400).json({ error: "Output type and user ID are required." })
     }
 
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-    if (!uuidRegex.test(userId)) {
+    if (!UUID_REGEX.test(userId)) {
+      safeUnlink(uploadedFilePath)
       return res.status(400).json({ error: "Invalid user ID format." })
     }
 
-    console.log("Processing request for user:", userId, "outputType:", outputType)
+    const normalizedType = outputType.toLowerCase().trim()
+    const scriptMap = {
+      presentation: "ppt_gen.py",
+      podcast: "generate_podcast.py",
+    }
 
-    // Parse settings
+    const scriptName = scriptMap[normalizedType]
+    if (!scriptName) {
+      safeUnlink(uploadedFilePath)
+      return res.status(400).json({ error: "Invalid output type. Only 'presentation' and 'podcast' are supported." })
+    }
+
+    const pathToPythonScript = path.join(scriptsDir, scriptName)
+    if (!fs.existsSync(pathToPythonScript)) {
+      safeUnlink(uploadedFilePath)
+      return res.status(500).json({ error: `Script ${scriptName} not found.` })
+    }
+
     let parsedSettings = {}
     try {
       parsedSettings = typeof settings === "string" ? JSON.parse(settings) : settings || {}
-    } catch (e) {
-      console.warn("Could not parse settings:", settings)
+    } catch {
       parsedSettings = {}
     }
 
+    // Sanitize and validate settings
+    let scriptArgs = []
+    let outputExt = ".pptx"
+
+    if (normalizedType === "presentation") {
+      const templateNum = parseInt(parsedSettings.template, 10)
+      const templateNumber = Number.isInteger(templateNum) && templateNum >= 1 && templateNum <= 20 ? String(templateNum) : "1"
+      const length = VALID_LENGTHS.has(parsedSettings.length) ? parsedSettings.length : "medium"
+      parsedSettings = { template: templateNumber, length }
+      outputExt = ".pptx"
+    } else {
+      const alexVoice = VALID_VOICES.has(parsedSettings.AlexVoice) ? parsedSettings.AlexVoice : "Kore"
+      const averyVoice = VALID_VOICES.has(parsedSettings.AveryVoice) ? parsedSettings.AveryVoice : "Puck"
+      const quality = VALID_QUALITIES.has(parsedSettings.quality) ? parsedSettings.quality : "low"
+      parsedSettings = { AlexVoice: alexVoice, AveryVoice: averyVoice, quality }
+      outputExt = quality === "high" ? ".wav" : ".mp3"
+    }
+
     // Upload original PDF to Supabase Storage
-    const originalFileName = `${userId}/${Date.now()}_${req.file.originalname}`
+    const safeOriginalName = path.basename(req.file.originalname).replace(/[^a-zA-Z0-9._-]/g, "_")
+    const originalFileName = `${userId}/${Date.now()}_${safeOriginalName}`
     const originalFileUrl = await uploadToSupabaseStorage(uploadedFilePath, originalFileName, "uploads")
 
     // Create initial generation record
     const initialData = {
-      type: outputType.toLowerCase(),
-      title: req.file.originalname.replace(".pdf", ""),
+      type: normalizedType,
+      title: req.file.originalname.replace(/\.pdf$/i, ""),
       original_file_name: req.file.originalname,
       original_file_url: originalFileUrl,
       status: "processing",
       settings: parsedSettings,
     }
 
-    console.log("Creating generation record:", initialData)
     const generationRecord = await saveGenerationRecord(userId, initialData)
     generationId = generationRecord.id
 
-    // Script mapping - only presentation and podcast
-    const scriptMap = {
-      presentation: "ppt_gen.py",
-      podcast: "generate_podcast.py",
-    }
-
-    const scriptName = scriptMap[outputType.toLowerCase()]
-    if (!scriptName) {
-      await updateGenerationStatus(generationId, "failed", { error: "Invalid output type" })
-      return res.status(400).json({ error: "Invalid output type. Only 'presentation' and 'podcast' are supported." })
-    }
-
-    const pathToPythonScript = path.join(scriptsDir, scriptName)
-    if (!fs.existsSync(pathToPythonScript)) {
-      await updateGenerationStatus(generationId, "failed", { error: `Script ${scriptName} not found` })
-      return res.status(500).json({ error: `Script ${scriptName} not found.` })
-    }
-
-    // Generate output file name
     const timestamp = Date.now()
-    const outputFileName =
-      outputType.toLowerCase() === "presentation"
-        ? `${userId}/presentation_${timestamp}.pptx`
-        : `${userId}/podcast_${timestamp}.mp3`
-
+    const outputFileName = `${userId}/${normalizedType}_${timestamp}${outputExt}`
     const localOutputPath = path.join(outputDir, path.basename(outputFileName))
+    const conversationSidecarPath = localOutputPath.replace(/\.[^.]+$/, ".conversation.json")
 
-    console.log(`Executing ${scriptName} for ${outputType}...`)
-
-    let command = ""
-
-    if (outputType.toLowerCase() === "presentation") {
-      const templateNumber = parsedSettings.template || "1"
-      const length = parsedSettings.length || "medium"
-      command = `python "${pathToPythonScript}" "${uploadedFilePath}" "${localOutputPath}" "${templateNumber}" "${length}"`
-    } else if (outputType.toLowerCase() === "podcast") {
-      const AlexVoice = parsedSettings.AlexVoice || "Kore"
-      const AveryVoice = parsedSettings.AveryVoice || "Puck"
-      const quality = parsedSettings.quality || "low"
-      command = `python "${pathToPythonScript}" "${uploadedFilePath}" "${localOutputPath}" "${AlexVoice}" "${AveryVoice}" "${quality}"`
+    if (normalizedType === "presentation") {
+      scriptArgs = [uploadedFilePath, localOutputPath, parsedSettings.template, parsedSettings.length]
+    } else {
+      scriptArgs = [
+        uploadedFilePath,
+        localOutputPath,
+        parsedSettings.AlexVoice,
+        parsedSettings.AveryVoice,
+        parsedSettings.quality,
+      ]
     }
 
-    // Execute Python script
-    exec(command, async (error, stdout, stderr) => {
-      try {
-        const hasActualError = error || isActualError(stderr)
-
-        if (hasActualError) {
-          console.error("Script error:", error || stderr)
-          await updateGenerationStatus(generationId, "failed", {
-            error: "Error running Python script",
-            script_output: stderr || error?.message,
-          })
-          return
-        }
-
-        if (stderr) {
-          console.warn("Script warnings:", stderr)
-        }
-
-        console.log(`Script output:\n${stdout}`)
-
-        // Check if the output file was created
-        if (!fs.existsSync(localOutputPath)) {
-          console.error("Output file was not created:", localOutputPath)
-          await updateGenerationStatus(generationId, "failed", {
-            error: "Output file was not generated",
-            script_output: stdout + "\n" + stderr,
-          })
-          return
-        }
-
-        console.log("Output file created successfully:", localOutputPath)
-
-        // Upload processed file to Supabase Storage
-        console.log("Uploading to Supabase Storage...")
-        const processedFileUrl = await uploadToSupabaseStorage(localOutputPath, outputFileName, "processed-files")
-        console.log("File uploaded to Supabase:", processedFileUrl)
-
-        // Get file stats
-        const stats = fs.statSync(localOutputPath)
-        const fileSizeBytes = stats.size
-
-        // Update generation record with success
-        const updateData = {
-          download_url: processedFileUrl,
-          file_size: fileSizeBytes,
-          script_output: stdout,
-        }
-
-        // Add type-specific metadata
-        if (outputType.toLowerCase() === "podcast") {
-          updateData.duration =
-            parsedSettings.length === "short"
-              ? "5-10 min"
-              : parsedSettings.length === "medium"
-                ? "15-25 min"
-                : "30-45 min"
-        } else if (outputType.toLowerCase() === "presentation") {
-          updateData.slides = parsedSettings.length === "short" ? 8 : parsedSettings.length === "medium" ? 15 : 25
-        }
-
-        console.log("Updating generation status to completed...")
-        await updateGenerationStatus(generationId, "completed", updateData)
-        console.log("Generation completed successfully!")
-
-        // Clean up local files
+    // Execute Python script asynchronously in background
+    runPythonScript(pathToPythonScript, scriptArgs)
+      .then(async ({ code, stdout, stderr, timedOut }) => {
         try {
-          fs.unlinkSync(uploadedFilePath)
-          fs.unlinkSync(localOutputPath)
-          console.log("Local files cleaned up")
-        } catch (cleanupError) {
-          console.warn("Could not clean up local files:", cleanupError)
-        }
-      } catch (processError) {
-        console.error("Error in post-processing:", processError)
-        await updateGenerationStatus(generationId, "failed", {
-          error: "Error in post-processing",
-          details: processError.message,
-        })
-      }
-    })
+          if (timedOut) {
+            await updateGenerationStatus(generationId, "failed", {
+              error: "Generation timed out",
+              script_output: stderr || stdout,
+            })
+            return
+          }
 
-    // Return immediate response with generation ID
+          const hasActualError = code !== 0 || isActualError(stderr)
+          if (hasActualError) {
+            console.error("Script error:", stderr || `Exit code ${code}`)
+            await updateGenerationStatus(generationId, "failed", {
+              error: "Error running generation script",
+              script_output: stderr || stdout || `Exit code ${code}`,
+            })
+            return
+          }
+
+          if (!fs.existsSync(localOutputPath)) {
+            await updateGenerationStatus(generationId, "failed", {
+              error: "Output file was not generated",
+              script_output: `${stdout}\n${stderr}`.trim(),
+            })
+            return
+          }
+
+          const processedFileUrl = await uploadToSupabaseStorage(localOutputPath, outputFileName, "processed-files")
+          const stats = fs.statSync(localOutputPath)
+
+          const updateData = {
+            download_url: processedFileUrl,
+            file_size: stats.size,
+            script_output: stdout,
+          }
+
+          if (normalizedType === "podcast") {
+            updateData.duration = parsedSettings.quality === "high" ? "Studio WAV" : "Standard MP3"
+          } else {
+            updateData.slides = parsedSettings.length === "short" ? 8 : parsedSettings.length === "medium" ? 15 : 25
+          }
+
+          await updateGenerationStatus(generationId, "completed", updateData)
+        } catch (processError) {
+          console.error("Error in post-processing:", processError)
+          await updateGenerationStatus(generationId, "failed", {
+            error: "Error in post-processing",
+            script_output: processError.message,
+          }).catch(() => {})
+        } finally {
+          safeUnlink(uploadedFilePath)
+          safeUnlink(localOutputPath)
+          safeUnlink(conversationSidecarPath)
+        }
+      })
+      .catch((err) => {
+        console.error("Unexpected background runner error:", err)
+        safeUnlink(uploadedFilePath)
+      })
+
     res.json({
-      message: `${outputType} generation started`,
-      generationId: generationId,
+      message: `${normalizedType} generation started`,
+      generationId,
       status: "processing",
     })
   } catch (error) {
     console.error("Error in upload endpoint:", error)
+    safeUnlink(uploadedFilePath)
 
     if (generationId) {
       await updateGenerationStatus(generationId, "failed", {
         error: "Server error",
-        details: error.message,
-      })
+        script_output: error.message,
+      }).catch(() => {})
     }
 
     res.status(500).json({
@@ -398,9 +432,13 @@ app.post("/api/upload", upload.single("file"), async (req, res) => {
 app.get("/api/generation/:id", async (req, res) => {
   try {
     const { id } = req.params
+    if (!UUID_REGEX.test(id)) {
+      return res.status(400).json({ error: "Invalid generation ID format" })
+    }
+
     const { data, error } = await supabase.from("generations").select("*").eq("id", id).single()
 
-    if (error) {
+    if (error || !data) {
       return res.status(404).json({ error: "Generation not found" })
     }
 
@@ -415,7 +453,13 @@ app.get("/api/generation/:id", async (req, res) => {
 app.get("/api/user/:userId/generations", async (req, res) => {
   try {
     const { userId } = req.params
-    const { limit = 50, offset = 0 } = req.query
+    if (!UUID_REGEX.test(userId)) {
+      return res.status(400).json({ error: "Invalid user ID format" })
+    }
+
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100)
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0)
+
     const { data, error } = await supabase
       .from("generations")
       .select("*")
@@ -435,7 +479,11 @@ app.get("/api/user/:userId/generations", async (req, res) => {
 app.delete("/api/generation/:id", async (req, res) => {
   try {
     const { id } = req.params
-    const { userId } = req.body
+    const { userId } = req.body || {}
+
+    if (!UUID_REGEX.test(id) || !userId || !UUID_REGEX.test(userId)) {
+      return res.status(400).json({ error: "Invalid generation ID or user ID" })
+    }
 
     const { data: generation, error: fetchError } = await supabase
       .from("generations")
@@ -448,26 +496,24 @@ app.delete("/api/generation/:id", async (req, res) => {
       return res.status(404).json({ error: "Generation not found or access denied" })
     }
 
-    // Delete files from storage
     try {
       if (generation.original_file_url) {
         const originalPath = generation.original_file_url.split("public/uploads/")[1]
         if (originalPath) {
-          await supabase.storage.from("uploads").remove([originalPath])
+          await supabase.storage.from("uploads").remove([decodeURIComponent(originalPath)])
         }
       }
 
       if (generation.download_url) {
         const processedPath = generation.download_url.split("public/processed-files/")[1]
         if (processedPath) {
-          await supabase.storage.from("processed-files").remove([processedPath])
+          await supabase.storage.from("processed-files").remove([decodeURIComponent(processedPath)])
         }
       }
     } catch (storageError) {
       console.warn("Could not delete files from storage:", storageError)
     }
 
-    // Delete database record
     const { error: deleteError } = await supabase.from("generations").delete().eq("id", id).eq("user_id", userId)
     if (deleteError) throw deleteError
 
@@ -479,7 +525,7 @@ app.delete("/api/generation/:id", async (req, res) => {
 })
 
 // Health check endpoint
-app.get("/api/health", (req, res) => {
+app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
     timestamp: new Date().toISOString(),
@@ -487,22 +533,40 @@ app.get("/api/health", (req, res) => {
   })
 })
 
+// Multer & general error handler
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      return res.status(400).json({ error: "File size must be less than 50MB." })
+    }
+    return res.status(400).json({ error: err.message })
+  }
+  if (err && err.message === "Only PDF files are allowed") {
+    return res.status(400).json({ error: err.message })
+  }
+  if (err && err.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: "Origin not allowed" })
+  }
+  console.error("Unhandled error:", err)
+  res.status(500).json({ error: "Internal server error" })
+})
+
 const PORT = process.env.PORT || 5000
 const backendUrl = process.env.RENDER_EXTERNAL_HOSTNAME
   ? `https://${process.env.RENDER_EXTERNAL_HOSTNAME}`
   : `http://localhost:${PORT}`
 
-app.listen(PORT, "0.0.0.0",() => {
-  console.log(` Backend server running on ${backendUrl}`)
-  console.log(` Supabase configured: ${!!supabaseUrl}`)
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Backend server running on ${backendUrl} (python: ${PYTHON_BIN})`)
 })
 
-// Self-ping to keep server warm
-const PING_INTERVAL = 40 * 1000 // 40 seconds
-
-setInterval(() => {
-  fetch(`${backendUrl}/api/health`)
-    .then((res) => res.json())
-    .then((data) => console.log(`Self-ping successful: ${data.status} at ${new Date().toISOString()}`))
-    .catch((err) => console.error(`Self-ping failed: ${err.message} at ${new Date().toISOString()}`))
-}, PING_INTERVAL)
+// Self-ping only when deployed on Render
+if (process.env.RENDER_EXTERNAL_HOSTNAME) {
+  const PING_INTERVAL = 40 * 1000
+  setInterval(() => {
+    fetch(`${backendUrl}/api/health`, { signal: AbortSignal.timeout(5000) })
+      .then((res) => res.json())
+      .then((data) => console.log(`Self-ping: ${data.status} at ${new Date().toISOString()}`))
+      .catch((err) => console.error(`Self-ping failed: ${err.message}`))
+  }, PING_INTERVAL)
+}

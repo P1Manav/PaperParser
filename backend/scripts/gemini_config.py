@@ -19,28 +19,29 @@ from voice import (
 )
 
 # ---------- Gemini client setup ----------
-# Allow either GEMINI_API_KEY or GOOGLE_API_KEY
-if "GOOGLE_API_KEY" not in os.environ:
-    raise EnvironmentError("GOOGLE_API_KEY not found in environment variables.")
+api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+if not api_key:
+    raise EnvironmentError("GOOGLE_API_KEY or GEMINI_API_KEY not found in environment variables.")
 
 # Initialize Gemini client
-client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+client = genai.Client(api_key=api_key)
 
 # ---------- Text generation helper ----------
 
-def _gen_model_text(prompt, model="gemini-2.5-flash", temperature=0.5):
-    while True:
+def _gen_model_text(prompt, model="gemini-2.5-flash", temperature=0.5, max_retries=5):
+    for attempt in range(max_retries):
         try:
             resp = client.models.generate_content(
                 model=model,
                 contents=prompt,
                 config={"temperature": temperature}
             )
-            return resp.text
+            return resp.text or ""
         except ClientError as e:
-            if "RESOURCE_EXHAUSTED" in str(e):
-                print("Quota hit, waiting 10s before retry...")
-                time.sleep(10)
+            if "RESOURCE_EXHAUSTED" in str(e) and attempt < max_retries - 1:
+                wait_seconds = min(10 * (2 ** attempt), 60)
+                print(f"Quota hit, waiting {wait_seconds}s before retry...")
+                time.sleep(wait_seconds)
             else:
                 raise
 
@@ -51,7 +52,10 @@ def extract_text_from_pdf(pdf_path: str) -> str:
     pages = []
     for page in doc:
         pages.append(page.get_text())
-    return "\n".join(pages)
+    text = "\n".join(pages).strip()
+    if not text:
+        raise ValueError("No readable text could be extracted from the PDF.")
+    return text
 
 # ---------- chunk ----------
 def split_into_chunks(text: str, max_chars: int = 3000) -> List[str]:

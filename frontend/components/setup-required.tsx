@@ -23,108 +23,99 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here
 NEXT_PUBLIC_API_URL=http://localhost:5000`
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center p-4">
-      <div className="max-w-2xl w-full">
-        <Card>
-          <CardHeader className="text-center">
-            <div className="flex items-center justify-center gap-2 mb-4">
-              <AlertTriangle className="h-8 w-8 text-yellow-600" />
-              <CardTitle className="text-2xl">Setup Required</CardTitle>
+    <div className="min-h-screen bg-[#f7f4ee] flex items-center justify-center p-6">
+      <div className="max-w-xl w-full">
+        <Card className="bg-[#fdfbf7] border-[#1f1b16]/12 rounded-2xl shadow-none">
+          <CardHeader className="pb-4">
+            <div className="flex items-center gap-2.5 mb-2">
+              <AlertTriangle className="h-5 w-5 text-[#b45309]" strokeWidth={1.5} />
+              <CardTitle className="text-xl font-medium text-[#1f1b16]">Setup required</CardTitle>
             </div>
-            <CardDescription>
-              Supabase environment variables are missing. Please complete the setup to continue.
+            <CardDescription className="text-sm text-[#5e554a]">
+              Supabase environment variables are missing. Add them to continue.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
-            <Alert>
-              <AlertTriangle className="h-4 w-4" />
-              <AlertDescription>
-                The following environment variables are required: <code>NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-                <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>
+            <Alert className="bg-[#efe9df]/60 border-[#1f1b16]/10 text-[#1f1b16]">
+              <AlertTriangle className="h-4 w-4 text-[#b45309]" strokeWidth={1.5} />
+              <AlertDescription className="text-xs leading-5">
+                Required keys: <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
+                <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code>
               </AlertDescription>
             </Alert>
 
             <div className="space-y-4">
-              <h3 className="text-lg font-semibold">Quick Setup Steps:</h3>
+              <h3 className="text-sm font-medium text-[#1f1b16]">Setup steps</h3>
 
-              <div className="space-y-3">
+              <div className="space-y-3.5 text-sm">
                 <div className="flex items-start gap-3">
-                  <div className="bg-blue-100 text-blue-800 rounded-full w-6 h-6 flex items-center justify-center text-sm font-semibold">
-                    1
-                  </div>
+                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">01</span>
                   <div>
-                    <p className="font-medium">Create a Supabase Project</p>
-                    <p className="text-sm text-gray-600">
-                      Go to{" "}
-                      <Button
-                        variant="link"
-                        className="p-0 h-auto text-blue-600"
-                        onClick={() => window.open("https://supabase.com", "_blank")}
+                    <p className="font-medium text-[#1f1b16]">Create a Supabase project</p>
+                    <p className="text-xs text-[#5e554a] mt-0.5">
+                      Open{" "}
+                      <a
+                        href="https://supabase.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#1d4ed8] hover:underline inline-flex items-center gap-1"
                       >
                         supabase.com
-                        <ExternalLink className="h-3 w-3 ml-1" />
-                      </Button>{" "}
-                      and create a new project
+                        <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                      </a>{" "}
+                      and create a project.
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <div className="bg-blue-100 text-blue-800 rounded-full w-6 h-6 flex items-center justify-center text-sm font-semibold">
-                    2
-                  </div>
+                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">02</span>
                   <div>
-                    <p className="font-medium">Get Your Project Credentials</p>
-                    <p className="text-sm text-gray-600">Go to Project Settings → API to find your URL and anon key</p>
+                    <p className="font-medium text-[#1f1b16]">Copy project credentials</p>
+                    <p className="text-xs text-[#5e554a] mt-0.5">
+                      Find your URL and anon key under Project Settings → API.
+                    </p>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <div className="bg-blue-100 text-blue-800 rounded-full w-6 h-6 flex items-center justify-center text-sm font-semibold">
-                    3
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-medium">Create .env.local File</p>
-                    <p className="text-sm text-gray-600 mb-2">
-                      Create a <code>.env.local</code> file in your project root with:
+                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">03</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-medium text-[#1f1b16]">Create .env.local</p>
+                    <p className="text-xs text-[#5e554a] mt-0.5 mb-2">
+                      Add the template below to <code className="font-mono">frontend/.env.local</code>
                     </p>
                     <div className="relative">
-                      <pre className="bg-gray-100 p-3 rounded text-sm overflow-x-auto">
+                      <pre className="bg-[#f7f4ee] border border-[#1f1b16]/10 p-3 rounded-lg text-xs font-mono overflow-x-auto text-[#1f1b16]">
                         <code>{envTemplate}</code>
                       </pre>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="absolute top-2 right-2"
+                        className="absolute top-2 right-2 h-7 w-7 p-0 text-[#7b7266] hover:text-[#1f1b16]"
                         onClick={() => copyToClipboard(envTemplate, "env")}
+                        aria-label="Copy environment template"
                       >
-                        {copied === "env" ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+                        {copied === "env" ? (
+                          <Check className="h-3.5 w-3.5 text-[#16a34a]" strokeWidth={1.5} />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        )}
                       </Button>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <div className="bg-blue-100 text-blue-800 rounded-full w-6 h-6 flex items-center justify-center text-sm font-semibold">
-                    4
-                  </div>
+                  <span className="font-mono text-xs text-[#7b7266] pt-0.5 tabular-nums">04</span>
                   <div>
-                    <p className="font-medium">Restart Development Server</p>
-                    <p className="text-sm text-gray-600">
-                      Run <code>npm run dev</code> again to load the new environment variables
+                    <p className="font-medium text-[#1f1b16]">Restart the dev server</p>
+                    <p className="text-xs text-[#5e554a] mt-0.5">
+                      Run <code className="font-mono">npm run dev</code> to load the variables.
                     </p>
                   </div>
                 </div>
               </div>
-            </div>
-
-            <div className="border-t pt-4">
-              <h4 className="font-medium mb-2">Need Help?</h4>
-              <p className="text-sm text-gray-600 mb-3">Check the detailed setup guide for complete instructions:</p>
-              <Button variant="outline" onClick={() => window.open("/SUPABASE_SETUP.md", "_blank")} className="w-full">
-                <ExternalLink className="h-4 w-4 mr-2" />
-                View Complete Setup Guide
-              </Button>
             </div>
           </CardContent>
         </Card>

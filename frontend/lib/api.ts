@@ -1,14 +1,12 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000"
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000").replace(/\/$/, "")
 
 export interface GenerationRequest {
   file: File
-  outputType: "presentation" | "Podcast"
+  outputType: "presentation" | "podcast"
   settings: {
-    // For podcast - only these 3 fields
     AlexVoice?: string
     AveryVoice?: string
     quality?: string
-    // For presentation - only these 2 fields
     template?: string
     length?: string
   }
@@ -24,19 +22,28 @@ export interface GenerationResponse {
 export interface GenerationStatus {
   id: string
   user_id: string
-  type: string
+  type: "podcast" | "presentation" | string
   title: string
   original_file_name: string
   original_file_url?: string
   download_url?: string
   status: "processing" | "completed" | "failed"
-  settings: any
+  settings: Record<string, string>
   duration?: string
   slides?: number
   file_size?: number
   error?: string
   created_at: string
   updated_at: string
+}
+
+async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = await response.json()
+    return data.error || data.details || fallback
+  } catch {
+    return fallback
+  }
 }
 
 export const generateContent = async (request: GenerationRequest): Promise<GenerationResponse> => {
@@ -52,8 +59,7 @@ export const generateContent = async (request: GenerationRequest): Promise<Gener
   })
 
   if (!response.ok) {
-    const error = await response.json()
-    throw new Error(error.error || "Failed to generate content")
+    throw new Error(await parseErrorMessage(response, "Failed to generate content"))
   }
 
   return response.json()
@@ -63,8 +69,7 @@ export const getGenerationStatus = async (generationId: string): Promise<Generat
   const response = await fetch(`${API_BASE_URL}/api/generation/${generationId}`)
 
   if (!response.ok) {
-    const error = await response.json()
-    throw new Error(error.error || "Failed to get generation status")
+    throw new Error(await parseErrorMessage(response, "Failed to get generation status"))
   }
 
   return response.json()
@@ -74,8 +79,7 @@ export const getUserGenerations = async (userId: string): Promise<GenerationStat
   const response = await fetch(`${API_BASE_URL}/api/user/${userId}/generations`)
 
   if (!response.ok) {
-    const error = await response.json()
-    throw new Error(error.error || "Failed to get user generations")
+    throw new Error(await parseErrorMessage(response, "Failed to get user generations"))
   }
 
   return response.json()
@@ -91,8 +95,7 @@ export const deleteGeneration = async (generationId: string, userId: string): Pr
   })
 
   if (!response.ok) {
-    const error = await response.json()
-    throw new Error(error.error || "Failed to delete generation")
+    throw new Error(await parseErrorMessage(response, "Failed to delete generation"))
   }
 }
 

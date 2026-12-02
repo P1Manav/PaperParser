@@ -1,9 +1,6 @@
 import { createClient } from "@supabase/supabase-js"
 import type { User } from "@supabase/supabase-js"
 
-// Safe Supabase client that handles missing environment variables
-let supabase: ReturnType<typeof createClient> | null = null
-
 const initializeSupabase = () => {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -14,19 +11,24 @@ const initializeSupabase = () => {
   }
 
   try {
-    new URL(supabaseUrl) // Validate URL format
+    new URL(supabaseUrl)
     return createClient(supabaseUrl, supabaseAnonKey)
-  } catch (error) {
+  } catch {
     console.error("Invalid Supabase URL:", supabaseUrl)
     return null
   }
 }
 
-// Initialize client
-supabase = initializeSupabase()
+export const supabase = initializeSupabase()
 
-// Export safe client
-export { supabase }
+export const updateUserProfile = async (fullName: string) => {
+  if (!supabase) throw new Error("Supabase not configured")
+  const { data, error } = await supabase.auth.updateUser({
+    data: { full_name: fullName },
+  })
+  if (error) throw error
+  return data.user
+}
 
 // Safe wrapper functions that check if client exists
 export const signInWithGoogle = async () => {

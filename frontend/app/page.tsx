@@ -6,24 +6,27 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Badge } from "@/components/ui/badge"
-import { Upload, Mic, FileText, Download, Volume2, Presentation, Headphones, Sparkles, Zap, Target } from "lucide-react"
+import { Upload, Mic, FileText, Download, Presentation, Headphones, ArrowRight, Check } from "lucide-react"
 import { DashboardSection } from "@/components/dashboard"
 import { Navigation } from "@/components/navigation"
 import { FileUpload } from "@/components/file-upload"
-import { onAuthStateChanged, isSupabaseConfigured } from "@/lib/supabase-safe"
+import { onAuthStateChanged, isSupabaseConfigured, signInWithGoogle } from "@/lib/supabase-safe"
 import { generateContent as apiGenerateContent, pollGenerationStatus, type GenerationStatus } from "@/lib/api"
 import { SetupRequired } from "@/components/setup-required"
+import { toast } from "sonner"
 
-interface GenerationResult {
+interface GenerationItem {
+  id: string
   type: "podcast" | "presentation"
   title: string
   duration?: string
   slides?: number
   downloadUrl: string
-  previewUrl?: string
-  Alex_voice?: string
-  Avery_voice?: string
+  download_url?: string
+  status: "processing" | "completed" | "failed"
+  error?: string
+  AlexVoice?: string
+  AveryVoice?: string
   quality?: string
   template?: string
   length?: string
@@ -31,18 +34,15 @@ interface GenerationResult {
 
 export default function PaperParserLanding() {
   const [isGenerating, setIsGenerating] = useState(false)
-  const [results, setResults] = useState<any[]>([])
+  const [results, setResults] = useState<GenerationItem[]>([])
   const [activeTab, setActiveTab] = useState("podcast")
   const [user, setUser] = useState<any>(null)
   const [showDashboard, setShowDashboard] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isUploading, setIsUploading] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
-  const [currentGenerationId, setCurrentGenerationId] = useState<string | null>(null)
-  const [previewingItem, setPreviewingItem] = useState<any>(null)
-  const [uploadProgress, setUploadProgress] = useState(0) // Declare uploadProgress variable
+  const [uploadProgress, setUploadProgress] = useState(0)
 
-  // Form states - simplified to only required fields
   const [podcastSettings, setPodcastSettings] = useState({
     AlexVoice: "",
     AveryVoice: "",
@@ -57,8 +57,8 @@ export default function PaperParserLanding() {
   useEffect(() => {
     const {
       data: { subscription },
-    } = onAuthStateChanged((user) => {
-      setUser(user)
+    } = onAuthStateChanged((currentUser) => {
+      setUser(currentUser)
       setAuthLoading(false)
     })
 
@@ -73,73 +73,88 @@ export default function PaperParserLanding() {
     setSelectedFile(null)
   }
 
+  const handleHeroAction = async () => {
+    if (user) {
+      document.getElementById("workspace")?.scrollIntoView({ behavior: "smooth" })
+      return
+    }
+    try {
+      await signInWithGoogle()
+    } catch (error) {
+      console.error("Login failed:", error)
+      toast.error("Could not start Google sign-in")
+    }
+  }
+
   const handleGenerate = async (type: "podcast" | "presentation") => {
     if (!selectedFile || !user) {
-      alert("Please upload a PDF file and sign in first.")
+      toast.error("Upload a PDF file and sign in first")
       return
     }
 
-    const settings = type === "podcast" ? podcastSettings : presentationSettings
-    type PodcastSettings = { AlexVoice: string; AveryVoice: string; quality: string };
-    type PresentationSettings = { template: string; length: string };
-    type Settings = PodcastSettings | PresentationSettings;
     if (type === "podcast") {
-      const podcastSettings = settings as PodcastSettings;
       if (!podcastSettings.AlexVoice || !podcastSettings.AveryVoice || !podcastSettings.quality) {
-        alert("Please select Alex voice, Avery voice, and quality for your podcast.");
-        return;
+        toast.error("Select both host voices and an audio quality")
+        return
       }
-    }
-
-    if (type === "presentation") {
-      const presentationSettings = settings as PresentationSettings;
+    } else {
       if (!presentationSettings.template || !presentationSettings.length) {
-        alert("Please select template and length for your presentation.");
-        return;
+        toast.error("Select a template and presentation length")
+        return
       }
     }
 
+    const settings = type === "podcast" ? podcastSettings : presentationSettings
     setIsGenerating(true)
     setIsUploading(true)
 
+    let createdId: string | null = null
+
     try {
-      // Call backend to start generation
       const response = await apiGenerateContent({
         file: selectedFile,
-        outputType: type === "podcast" ? "Podcast" : "presentation",
+        outputType: type,
         settings,
         userId: user.id,
       })
 
-      const newGenerationId = response.generationId
-      setCurrentGenerationId(newGenerationId)
+      createdId = response.generationId
 
-      // Add a placeholder to results immediately
-      const newResultPlaceholder: GenerationResult & { id: string; status: string } = {
-        id: newGenerationId,
+      const placeholder: GenerationItem = {
+        id: createdId,
         type,
-        title: selectedFile.name.replace(".pdf", ""),
+        title: selectedFile.name.replace(/\.pdf$/i, ""),
         downloadUrl: "",
         status: "processing",
         ...settings,
       }
-      setResults((prev) => [newResultPlaceholder, ...prev])
-
+      setResults((prev) => [placeholder, ...prev])
       setIsUploading(false)
 
-      // Start polling for status updates
-      const finalStatus = await pollGenerationStatus(newGenerationId, (statusUpdate: GenerationStatus) => {
-        // Update the specific item in results with the latest status
-        setResults((prev) => prev.map((item) => (item.id === statusUpdate.id ? { ...item, ...statusUpdate } : item)))
+      const finalStatus = await pollGenerationStatus(createdId, (statusUpdate: GenerationStatus) => {
+        setResults((prev) =>
+          prev.map((item) =>
+            item.id === statusUpdate.id
+              ? {
+                  ...item,
+                  status: statusUpdate.status,
+                  download_url: statusUpdate.download_url,
+                  downloadUrl: statusUpdate.download_url || item.downloadUrl,
+                  duration: statusUpdate.duration,
+                  slides: statusUpdate.slides,
+                  error: statusUpdate.error,
+                }
+              : item,
+          ),
+        )
       })
 
       if (finalStatus.status === "completed") {
-        console.log(`${type} generated successfully!`)
+        toast.success(`${type === "podcast" ? "Podcast" : "Presentation"} is ready`)
       } else {
-        console.error(`Failed to generate ${type}: ${finalStatus.error || "Unknown error"}`)
+        toast.error(finalStatus.error || `Failed to generate ${type}`)
       }
 
-      // Reset form
       setSelectedFile(null)
       if (type === "podcast") {
         setPodcastSettings({ AlexVoice: "", AveryVoice: "", quality: "" })
@@ -148,34 +163,40 @@ export default function PaperParserLanding() {
       }
     } catch (error) {
       console.error("Generation failed:", error)
-      alert("Failed to generate content. Please try again.")
-      setResults((prev) => prev.filter((item) => item.id !== currentGenerationId))
+      toast.error(error instanceof Error ? error.message : "Failed to start generation")
+      if (createdId) {
+        setResults((prev) => prev.filter((item) => item.id !== createdId))
+      }
     } finally {
       setIsGenerating(false)
+      setIsUploading(false)
       setUploadProgress(0)
-      setCurrentGenerationId(null)
     }
   }
 
-  const handleDownload = (result: any) => {
-    if (!result.downloadUrl && !result.download_url) {
-      alert("Download not available")
+  const getDownloadExtension = (result: GenerationItem) => {
+    if (result.type === "presentation") return "pptx"
+    const url = result.downloadUrl || result.download_url || ""
+    if (url.toLowerCase().endsWith(".wav") || result.quality === "high") return "wav"
+    return "mp3"
+  }
+
+  const handleDownload = (result: GenerationItem) => {
+    const downloadUrl = result.downloadUrl || result.download_url
+    if (!downloadUrl) {
+      toast.error("Download not available")
       return
     }
 
-    try {
-      const downloadUrl = result.downloadUrl || result.download_url
-      const link = document.createElement("a")
-      link.href = downloadUrl
-      link.download = result.type === "podcast" ? `${result.title}.mp3` : `${result.title}.pptx`
-      link.target = "_blank"
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-    } catch (error) {
-      console.error("Download failed:", error)
-      alert("Download failed. Please try again.")
-    }
+    const ext = getDownloadExtension(result)
+    const link = document.createElement("a")
+    link.href = downloadUrl
+    link.download = `${result.title}.${ext}`
+    link.target = "_blank"
+    link.rel = "noopener noreferrer"
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
   }
 
   if (!isSupabaseConfigured()) {
@@ -184,18 +205,17 @@ export default function PaperParserLanding() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 flex items-center justify-center">
+      <div className="min-h-screen bg-[#f7f4ee] flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading...</p>
+          <div className="animate-spin rounded-full h-6 w-6 border-2 border-[#1f1b16]/20 border-t-[#1f1b16] mx-auto" />
+          <p className="mt-3 text-sm text-[#5e554a]">Loading</p>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">
-      {/* Navigation */}
+    <div className="min-h-screen bg-[#f7f4ee] text-[#1f1b16] flex flex-col">
       <Navigation
         user={user}
         onShowDashboard={() => setShowDashboard(true)}
@@ -203,142 +223,223 @@ export default function PaperParserLanding() {
         showDashboard={showDashboard}
       />
 
-      {!showDashboard ? (
-        <>
-          {/* Hero Section */}
-          <section className="relative overflow-hidden bg-gradient-to-r from-blue-600 to-purple-600 text-white">
-            <div className="absolute inset-0 bg-black/10"></div>
-            <div className="relative container mx-auto px-4 py-20">
-              <div className="text-center max-w-4xl mx-auto">
-                <div className="flex items-center justify-center gap-2 mb-6">
-                  <Sparkles className="h-8 w-8" />
-                  <h1 className="text-5xl font-bold">PaperParser</h1>
-                </div>
-                <p className="text-xl mb-8 text-blue-100">
-                  Transform academic research papers into accessible formats such as podcasts 🎧 and PowerPoint
-                  presentations 📊
-                </p>
-                <p className="text-lg mb-10 text-blue-200 max-w-2xl mx-auto">
-                  Leveraging advanced language models and text-to-speech technologies to make scholarly content more
-                  digestible and engaging for a broader audience.
-                </p>
-                <div className="flex flex-wrap justify-center gap-4">
-                  <Badge variant="secondary" className="text-lg px-4 py-2">
-                    <Headphones className="h-4 w-4 mr-2" />
-                    Podcast Generation
-                  </Badge>
-                  <Badge variant="secondary" className="text-lg px-4 py-2">
-                    <Presentation className="h-4 w-4 mr-2" />
-                    Presentation Creation
-                  </Badge>
-                </div>
-              </div>
-            </div>
-          </section>
+      <main className="flex-1">
+        {!showDashboard ? (
+          <>
+            {/* Hero */}
+            <section className="border-b border-[#1f1b16]/10">
+              <div className="max-w-[1200px] mx-auto px-6 py-16 md:py-24">
+                <div className="grid lg:grid-cols-12 gap-12 items-center">
+                  {/* Left: Copy & Primary Action */}
+                  <div className="lg:col-span-6 space-y-6">
+                    <p className="font-mono text-xs text-[#7b7266] tracking-[0.02em]">
+                      Academic PDF to audio & slides
+                    </p>
+                    <h1 className="text-[36px] md:text-[52px] leading-[1.06] tracking-[-0.025em] font-medium text-[#1f1b16]">
+                      Turn research papers into podcasts and slide decks
+                    </h1>
+                    <p className="text-base md:text-lg leading-7 text-[#5e554a] max-w-[34rem]">
+                      Upload a scholarly PDF to generate a two-host audio discussion or a structured PowerPoint deck
+                      with extracted figures.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-4 pt-2">
+                      <Button
+                        onClick={handleHeroAction}
+                        className="h-11 px-5 bg-[#1d4ed8] hover:bg-[#1e40af] text-[#fdfbf7] rounded-lg text-sm font-medium transition-colors duration-150"
+                      >
+                        {user ? "Upload a paper" : "Sign in with Google"}
+                        <ArrowRight className="h-4 w-4 ml-2" strokeWidth={1.5} />
+                      </Button>
+                      <a
+                        href="#formats"
+                        className="h-11 px-4 inline-flex items-center text-sm font-medium text-[#5e554a] hover:text-[#1f1b16] transition-colors duration-150"
+                      >
+                        Output formats
+                      </a>
+                    </div>
+                  </div>
 
-          {/* Call to Action for Non-Authenticated Users */}
-          {!user && (
-            <section className="py-12 bg-blue-50 border-b">
-              <div className="container mx-auto px-4 text-center">
-                <h2 className="text-2xl font-bold mb-4">Ready to Transform Your Research?</h2>
-                <p className="text-gray-600 mb-6 max-w-2xl mx-auto">
-                  Sign in with Google to start converting your academic papers into engaging podcasts and presentations.
-                  Your generated content will be saved to your personal dashboard.
-                </p>
+                  {/* Right: Product Preview Moment */}
+                  <div className="lg:col-span-6">
+                    <div className="bg-[#fdfbf7] border border-[#1f1b16]/12 rounded-2xl p-5 space-y-4">
+                      {/* Source Paper Header */}
+                      <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#1f1b16]/10">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="h-9 w-9 rounded-lg bg-[#efe9df] border border-[#1f1b16]/8 flex items-center justify-center shrink-0">
+                            <FileText className="h-4 w-4 text-[#1f1b16]" strokeWidth={1.5} />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#1f1b16] truncate">
+                              Attention Is All You Need.pdf
+                            </p>
+                            <p className="text-xs font-mono text-[#7b7266] tabular-nums">
+                              Vaswani et al. · 15 pages
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono text-[#16a34a] shrink-0">Parsed</span>
+                      </div>
+
+                      {/* Output Preview: Podcast + Slides */}
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div className="bg-[#f7f4ee] border border-[#1f1b16]/8 rounded-xl p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-mono text-[#1d4ed8]">01 / Podcast</span>
+                            <span className="text-xs font-mono text-[#7b7266] tabular-nums">12:40</span>
+                          </div>
+                          <div className="space-y-2 text-xs leading-5 text-[#5e554a]">
+                            <p>
+                              <span className="font-medium text-[#1f1b16]">Alex:</span> Instead of processing tokens
+                              sequentially, the transformer attends to every position at once.
+                            </p>
+                            <p>
+                              <span className="font-medium text-[#1f1b16]">Avery:</span> Which cuts training time while
+                              capturing long-range dependencies.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="bg-[#f7f4ee] border border-[#1f1b16]/8 rounded-xl p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-mono text-[#7b7266]">02 / Slides</span>
+                            <span className="text-xs font-mono text-[#7b7266] tabular-nums">15 slides</span>
+                          </div>
+                          <ul className="space-y-2 text-xs text-[#5e554a] font-mono tabular-nums">
+                            <li className="flex items-center justify-between border-b border-[#1f1b16]/8 pb-1.5">
+                              <span className="text-[#1f1b16] font-sans">Architecture overview</span>
+                              <span>01</span>
+                            </li>
+                            <li className="flex items-center justify-between border-b border-[#1f1b16]/8 pb-1.5">
+                              <span className="text-[#1f1b16] font-sans">Scaled dot-product</span>
+                              <span>04</span>
+                            </li>
+                            <li className="flex items-center justify-between">
+                              <span className="text-[#1f1b16] font-sans">WMT14 BLEU results</span>
+                              <span>11</span>
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
-          )}
 
-          {/* Features Overview */}
-          <section className="py-16 container mx-auto px-4">
-            <div className="text-center mb-12">
-              <h2 className="text-3xl font-bold mb-4">🚀 Features</h2>
-              <p className="text-gray-600 max-w-2xl mx-auto">
-                Choose how you want to consume academic content - listen on the go or present with style
-              </p>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-8 max-w-4xl mx-auto">
-              <Card className="border-2 hover:border-blue-200 transition-colors">
-                <CardHeader>
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-blue-100 rounded-lg">
-                      <Headphones className="h-6 w-6 text-blue-600" />
-                    </div>
-                    <div>
-                      <CardTitle> Podcast Generation</CardTitle>
-                      <CardDescription>Convert papers into audio podcasts</CardDescription>
-                    </div>
+            {/* Sign-in Prompt for Guests */}
+            {!user && (
+              <section className="bg-[#efe9df]/50 border-b border-[#1f1b16]/10">
+                <div className="max-w-[1200px] mx-auto px-6 py-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-medium text-[#1f1b16]">Sign in to save your generations</h2>
+                    <p className="text-sm text-[#5e554a]">
+                      Connect with Google to upload papers and access your dashboard history.
+                    </p>
                   </div>
-                </CardHeader>
-                <CardContent>
-                  <ul className="space-y-2 text-sm text-gray-600">
-                    <li className="flex items-center gap-2">
-                      <Zap className="h-4 w-4 text-green-500" />
-                      Multiple Google Gemini voices for Alex and Avery
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Target className="h-4 w-4 text-green-500" />
-                      High and low quality options
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Volume2 className="h-4 w-4 text-green-500" />
-                      Natural conversation format
-                    </li>
-                  </ul>
-                </CardContent>
-              </Card>
+                  <Button
+                    onClick={handleHeroAction}
+                    variant="outline"
+                    className="h-9 px-4 border-[#1f1b16]/15 bg-[#fdfbf7] text-[#1f1b16] hover:bg-[#efe9df] shrink-0"
+                  >
+                    Sign in with Google
+                  </Button>
+                </div>
+              </section>
+            )}
 
-              <Card className="border-2 hover:border-purple-200 transition-colors">
-                <CardHeader>
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-purple-100 rounded-lg">
-                      <Presentation className="h-6 w-6 text-purple-600" />
-                    </div>
-                    <div>
-                      <CardTitle> Presentation Creation</CardTitle>
-                      <CardDescription>Generate PowerPoint presentations</CardDescription>
-                    </div>
+            {/* Formats Overview */}
+            <section id="formats" className="py-16 border-b border-[#1f1b16]/10">
+              <div className="max-w-[1200px] mx-auto px-6">
+                <div className="mb-10">
+                  <p className="font-mono text-xs text-[#7b7266] mb-2">Formats</p>
+                  <h2 className="text-2xl md:text-3xl font-medium tracking-[-0.015em] text-[#1f1b16]">
+                    Two ways to review a paper
+                  </h2>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-6">
+                  <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
+                    <CardHeader className="p-6 pb-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="p-2 bg-[#efe9df] rounded-lg border border-[#1f1b16]/8">
+                          <Headphones className="h-4 w-4 text-[#1f1b16]" strokeWidth={1.5} />
+                        </div>
+                        <span className="font-mono text-xs text-[#7b7266] tabular-nums">01</span>
+                      </div>
+                      <CardTitle className="text-lg font-medium text-[#1f1b16]">Podcast generation</CardTitle>
+                      <CardDescription className="text-sm text-[#5e554a]">
+                        Convert dense sections into a natural dialogue between two hosts
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="px-6 pb-6">
+                      <ul className="space-y-2.5 text-sm text-[#5e554a]">
+                        <li className="flex items-center gap-2.5">
+                          <Check className="h-4 w-4 text-[#1d4ed8] shrink-0" strokeWidth={1.5} />
+                          30 distinct voices for Alex and Avery
+                        </li>
+                        <li className="flex items-center gap-2.5">
+                          <Check className="h-4 w-4 text-[#1d4ed8] shrink-0" strokeWidth={1.5} />
+                          Studio WAV (Gemini TTS) or fast MP3 (Edge TTS)
+                        </li>
+                        <li className="flex items-center gap-2.5">
+                          <Check className="h-4 w-4 text-[#1d4ed8] shrink-0" strokeWidth={1.5} />
+                          Chunked summarization preserves methodology and results
+                        </li>
+                      </ul>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
+                    <CardHeader className="p-6 pb-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="p-2 bg-[#efe9df] rounded-lg border border-[#1f1b16]/8">
+                          <Presentation className="h-4 w-4 text-[#1f1b16]" strokeWidth={1.5} />
+                        </div>
+                        <span className="font-mono text-xs text-[#7b7266] tabular-nums">02</span>
+                      </div>
+                      <CardTitle className="text-lg font-medium text-[#1f1b16]">Presentation creation</CardTitle>
+                      <CardDescription className="text-sm text-[#5e554a]">
+                        Build an editable PowerPoint deck aligned to academic structure
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="px-6 pb-6">
+                      <ul className="space-y-2.5 text-sm text-[#5e554a]">
+                        <li className="flex items-center gap-2.5">
+                          <Check className="h-4 w-4 text-[#1d4ed8] shrink-0" strokeWidth={1.5} />
+                          20 built-in slide templates
+                        </li>
+                        <li className="flex items-center gap-2.5">
+                          <Check className="h-4 w-4 text-[#1d4ed8] shrink-0" strokeWidth={1.5} />
+                          Short, medium, and long deck lengths
+                        </li>
+                        <li className="flex items-center gap-2.5">
+                          <Check className="h-4 w-4 text-[#1d4ed8] shrink-0" strokeWidth={1.5} />
+                          Automatic figure extraction and caption matching
+                        </li>
+                      </ul>
+                    </CardContent>
+                  </Card>
+                </div>
+              </div>
+            </section>
+
+            {/* Workspace (Logged-in Users) */}
+            {user && (
+              <section id="workspace" className="py-16">
+                <div className="max-w-[880px] mx-auto px-6 space-y-6">
+                  <div>
+                    <p className="font-mono text-xs text-[#7b7266] mb-2">Workspace</p>
+                    <h2 className="text-2xl font-medium tracking-[-0.015em] text-[#1f1b16]">Convert a paper</h2>
                   </div>
-                </CardHeader>
-                <CardContent>
-                  <ul className="space-y-2 text-sm text-gray-600">
-                    <li className="flex items-center gap-2">
-                      <Zap className="h-4 w-4 text-green-500" />
-                      20 professional templates
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Target className="h-4 w-4 text-green-500" />
-                      Multiple length options
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <FileText className="h-4 w-4 text-green-500" />
-                      Academic formatting
-                    </li>
-                  </ul>
-                </CardContent>
-              </Card>
-            </div>
-          </section>
 
-          {/* Main Generation Interface - Only show if user is logged in */}
-          {user && (
-            <section className="py-16 bg-gray-50">
-              <div className="container mx-auto px-4">
-                <div className="max-w-4xl mx-auto">
-                  <div className="text-center mb-8">
-                    <h2 className="text-3xl font-bold mb-4">Start Converting Your Paper</h2>
-                    <p className="text-gray-600">Upload your academic paper and choose your preferred output format</p>
-                  </div>
-
-                  <Card className="mb-8">
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2">
-                        <Upload className="h-5 w-5" />
-                        Upload Academic Paper
+                  <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
+                    <CardHeader className="px-6 pt-6 pb-3">
+                      <CardTitle className="text-sm font-medium text-[#1f1b16] flex items-center gap-2">
+                        <Upload className="h-4 w-4 text-[#7b7266]" strokeWidth={1.5} />
+                        Source PDF
                       </CardTitle>
                     </CardHeader>
-                    <CardContent>
+                    <CardContent className="px-6 pb-6">
                       <FileUpload
                         onFileSelect={handleFileSelect}
                         selectedFile={selectedFile}
@@ -350,35 +451,45 @@ export default function PaperParserLanding() {
                   </Card>
 
                   <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                    <TabsList className="grid w-full grid-cols-2">
-                      <TabsTrigger value="podcast" className="flex items-center gap-2">
-                        <Headphones className="h-4 w-4" />
+                    <TabsList className="grid w-full grid-cols-2 bg-[#efe9df] p-1 rounded-lg border border-[#1f1b16]/8 h-10">
+                      <TabsTrigger
+                        value="podcast"
+                        className="flex items-center gap-2 rounded-md text-sm data-[state=active]:bg-[#fdfbf7] data-[state=active]:text-[#1f1b16] data-[state=active]:shadow-sm"
+                      >
+                        <Headphones className="h-4 w-4" strokeWidth={1.5} />
                         Podcast
                       </TabsTrigger>
-                      <TabsTrigger value="presentation" className="flex items-center gap-2">
-                        <Presentation className="h-4 w-4" />
+                      <TabsTrigger
+                        value="presentation"
+                        className="flex items-center gap-2 rounded-md text-sm data-[state=active]:bg-[#fdfbf7] data-[state=active]:text-[#1f1b16] data-[state=active]:shadow-sm"
+                      >
+                        <Presentation className="h-4 w-4" strokeWidth={1.5} />
                         Presentation
                       </TabsTrigger>
                     </TabsList>
 
-                    <TabsContent value="podcast">
-                      <Card>
-                        <CardHeader>
-                          <CardTitle>🎧 Podcast Generation Settings</CardTitle>
-                          <CardDescription>Customize your audio podcast preferences</CardDescription>
+                    <TabsContent value="podcast" className="mt-4">
+                      <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
+                        <CardHeader className="px-6 pt-6 pb-4">
+                          <CardTitle className="text-base font-medium text-[#1f1b16]">Podcast settings</CardTitle>
+                          <CardDescription className="text-xs text-[#7b7266]">
+                            Select voices for both hosts and choose the audio format
+                          </CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-6">
-                          <div className="grid md:grid-cols-3 gap-6">
+                        <CardContent className="px-6 pb-6 space-y-6">
+                          <div className="grid md:grid-cols-3 gap-4">
                             <div className="space-y-2">
-                              <Label htmlFor="Alex-voice">Alex Voice</Label>
+                              <Label htmlFor="alex-voice" className="text-xs text-[#5e554a]">
+                                Alex voice
+                              </Label>
                               <Select
                                 value={podcastSettings.AlexVoice}
                                 onValueChange={(value) => setPodcastSettings({ ...podcastSettings, AlexVoice: value })}
                               >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Choose Alex's voice" />
+                                <SelectTrigger id="alex-voice" className="h-10 bg-[#f7f4ee] border-[#1f1b16]/12">
+                                  <SelectValue placeholder="Select voice" />
                                 </SelectTrigger>
-                                <SelectContent>
+                                <SelectContent className="bg-[#fdfbf7] border-[#1f1b16]/12">
                                   <SelectItem value="Zephyr">Zephyr (Bright)</SelectItem>
                                   <SelectItem value="Puck">Puck (Upbeat)</SelectItem>
                                   <SelectItem value="Charon">Charon (Informative)</SelectItem>
@@ -399,15 +510,17 @@ export default function PaperParserLanding() {
                             </div>
 
                             <div className="space-y-2">
-                              <Label htmlFor="Avery-voice">Avery Voice</Label>
+                              <Label htmlFor="avery-voice" className="text-xs text-[#5e554a]">
+                                Avery voice
+                              </Label>
                               <Select
                                 value={podcastSettings.AveryVoice}
                                 onValueChange={(value) => setPodcastSettings({ ...podcastSettings, AveryVoice: value })}
                               >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Choose Avery's voice" />
+                                <SelectTrigger id="avery-voice" className="h-10 bg-[#f7f4ee] border-[#1f1b16]/12">
+                                  <SelectValue placeholder="Select voice" />
                                 </SelectTrigger>
-                                <SelectContent>
+                                <SelectContent className="bg-[#fdfbf7] border-[#1f1b16]/12">
                                   <SelectItem value="Erinome">Erinome (Clear)</SelectItem>
                                   <SelectItem value="Algenib">Algenib (Gravelly)</SelectItem>
                                   <SelectItem value="Rasalgethi">Rasalgethi (Informative)</SelectItem>
@@ -428,17 +541,19 @@ export default function PaperParserLanding() {
                             </div>
 
                             <div className="space-y-2">
-                              <Label htmlFor="quality-select">Audio Quality</Label>
+                              <Label htmlFor="quality-select" className="text-xs text-[#5e554a]">
+                                Audio quality
+                              </Label>
                               <Select
                                 value={podcastSettings.quality}
                                 onValueChange={(value) => setPodcastSettings({ ...podcastSettings, quality: value })}
                               >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Choose quality" />
+                                <SelectTrigger id="quality-select" className="h-10 bg-[#f7f4ee] border-[#1f1b16]/12">
+                                  <SelectValue placeholder="Select quality" />
                                 </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="high">High Quality (Gemini TTS)</SelectItem>
-                                  <SelectItem value="low">Low Quality (Edge TTS)</SelectItem>
+                                <SelectContent className="bg-[#fdfbf7] border-[#1f1b16]/12">
+                                  <SelectItem value="high">High (Gemini TTS · WAV)</SelectItem>
+                                  <SelectItem value="low">Standard (Edge TTS · MP3)</SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
@@ -447,18 +562,17 @@ export default function PaperParserLanding() {
                           <Button
                             onClick={() => handleGenerate("podcast")}
                             disabled={isGenerating || !selectedFile}
-                            className="w-full"
-                            size="lg"
+                            className="w-full h-10 bg-[#1d4ed8] hover:bg-[#1e40af] text-[#fdfbf7] rounded-lg font-medium transition-colors duration-150"
                           >
                             {isGenerating ? (
                               <>
-                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                                {isUploading ? "Uploading..." : "Generating Podcast..."}
+                                <div className="animate-spin rounded-full h-4 w-4 border-2 border-[#fdfbf7]/30 border-t-[#fdfbf7] mr-2" />
+                                {isUploading ? "Uploading..." : "Generating podcast..."}
                               </>
                             ) : (
                               <>
-                                <Mic className="h-4 w-4 mr-2" />
-                                Generate Podcast
+                                <Mic className="h-4 w-4 mr-2" strokeWidth={1.5} />
+                                Generate podcast
                               </>
                             )}
                           </Button>
@@ -466,26 +580,30 @@ export default function PaperParserLanding() {
                       </Card>
                     </TabsContent>
 
-                    <TabsContent value="presentation">
-                      <Card>
-                        <CardHeader>
-                          <CardTitle>📊 Presentation Generation Settings</CardTitle>
-                          <CardDescription>Customize your PowerPoint presentation</CardDescription>
+                    <TabsContent value="presentation" className="mt-4">
+                      <Card className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
+                        <CardHeader className="px-6 pt-6 pb-4">
+                          <CardTitle className="text-base font-medium text-[#1f1b16]">Presentation settings</CardTitle>
+                          <CardDescription className="text-xs text-[#7b7266]">
+                            Choose a slide template and target deck length
+                          </CardDescription>
                         </CardHeader>
-                        <CardContent className="space-y-6">
-                          <div className="grid md:grid-cols-2 gap-6">
+                        <CardContent className="px-6 pb-6 space-y-6">
+                          <div className="grid md:grid-cols-2 gap-4">
                             <div className="space-y-2">
-                              <Label htmlFor="template-number">Template Number</Label>
+                              <Label htmlFor="template-number" className="text-xs text-[#5e554a]">
+                                Template
+                              </Label>
                               <Select
                                 value={presentationSettings.template}
                                 onValueChange={(value) =>
                                   setPresentationSettings({ ...presentationSettings, template: value })
                                 }
                               >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Choose template (1-20)" />
+                                <SelectTrigger id="template-number" className="h-10 bg-[#f7f4ee] border-[#1f1b16]/12">
+                                  <SelectValue placeholder="Choose template (1–20)" />
                                 </SelectTrigger>
-                                <SelectContent>
+                                <SelectContent className="bg-[#fdfbf7] border-[#1f1b16]/12">
                                   {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => (
                                     <SelectItem key={num} value={num.toString()}>
                                       Template {num}
@@ -496,20 +614,25 @@ export default function PaperParserLanding() {
                             </div>
 
                             <div className="space-y-2">
-                              <Label htmlFor="presentation-length">Presentation Length</Label>
+                              <Label htmlFor="presentation-length" className="text-xs text-[#5e554a]">
+                                Deck length
+                              </Label>
                               <Select
                                 value={presentationSettings.length}
                                 onValueChange={(value) =>
                                   setPresentationSettings({ ...presentationSettings, length: value })
                                 }
                               >
-                                <SelectTrigger>
+                                <SelectTrigger
+                                  id="presentation-length"
+                                  className="h-10 bg-[#f7f4ee] border-[#1f1b16]/12"
+                                >
                                   <SelectValue placeholder="Select length" />
                                 </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="short">Short (5-8 slides)</SelectItem>
-                                  <SelectItem value="medium">Medium (10-15 slides)</SelectItem>
-                                  <SelectItem value="long">Long (20-30 slides)</SelectItem>
+                                <SelectContent className="bg-[#fdfbf7] border-[#1f1b16]/12">
+                                  <SelectItem value="short">Short (5–8 slides)</SelectItem>
+                                  <SelectItem value="medium">Medium (10–15 slides)</SelectItem>
+                                  <SelectItem value="long">Long (20–30 slides)</SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
@@ -518,18 +641,17 @@ export default function PaperParserLanding() {
                           <Button
                             onClick={() => handleGenerate("presentation")}
                             disabled={isGenerating || !selectedFile}
-                            className="w-full"
-                            size="lg"
+                            className="w-full h-10 bg-[#1d4ed8] hover:bg-[#1e40af] text-[#fdfbf7] rounded-lg font-medium transition-colors duration-150"
                           >
                             {isGenerating ? (
                               <>
-                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                                {isUploading ? "Uploading..." : "Generating Presentation..."}
+                                <div className="animate-spin rounded-full h-4 w-4 border-2 border-[#fdfbf7]/30 border-t-[#fdfbf7] mr-2" />
+                                {isUploading ? "Uploading..." : "Generating presentation..."}
                               </>
                             ) : (
                               <>
-                                <FileText className="h-4 w-4 mr-2" />
-                                Generate Presentation
+                                <FileText className="h-4 w-4 mr-2" strokeWidth={1.5} />
+                                Generate presentation
                               </>
                             )}
                           </Button>
@@ -538,180 +660,116 @@ export default function PaperParserLanding() {
                     </TabsContent>
                   </Tabs>
                 </div>
-              </div>
-            </section>
-          )}
+              </section>
+            )}
 
-          {/* Results Section */}
-          {results.length > 0 && user && (
-            <section className="py-16">
-              <div className="container mx-auto px-4">
-                <div className="max-w-4xl mx-auto">
-                  <h2 className="text-3xl font-bold text-center mb-8">Your Generated Content</h2>
+            {/* Session Results */}
+            {results.length > 0 && user && (
+              <section className="pb-16">
+                <div className="max-w-[880px] mx-auto px-6 space-y-4">
+                  <h3 className="text-base font-medium text-[#1f1b16]">Recent outputs</h3>
 
-                  <div className="space-y-6">
-                    {results.map((result, index) => (
-                      <div key={result.id}>
-                        <Card className="border-2">
-                          <CardHeader>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-3">
-                                <div
-                                  className={`p-2 rounded-lg ${result.type === "podcast" ? "bg-blue-100" : "bg-purple-100"}`}
-                                >
-                                  {result.type === "podcast" ? (
-                                    <Headphones className="h-6 w-6 text-blue-600" />
-                                  ) : (
-                                    <Presentation className="h-6 w-6 text-purple-600" />
-                                  )}
-                                </div>
-                                <div>
-                                  <CardTitle>{result.title}</CardTitle>
-                                  <CardDescription>
-                                    {result.type === "podcast"
-                                      ? "Podcast"
-                                      : `${result.slides || result.slide_count || "N/A"} slides`}
-                                  </CardDescription>
-                                </div>
+                  <div className="space-y-3">
+                    {results.map((result) => {
+                      const ext = getDownloadExtension(result).toUpperCase()
+                      return (
+                        <Card key={result.id} className="bg-[#fdfbf7] border-[#1f1b16]/10 rounded-xl shadow-none">
+                          <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="p-2.5 rounded-lg bg-[#efe9df] border border-[#1f1b16]/8 shrink-0">
+                                {result.type === "podcast" ? (
+                                  <Headphones className="h-4 w-4 text-[#1f1b16]" strokeWidth={1.5} />
+                                ) : (
+                                  <Presentation className="h-4 w-4 text-[#1f1b16]" strokeWidth={1.5} />
+                                )}
                               </div>
-                              {/* Display status badge */}
-                              {result.status === "processing" && (
-                                <Badge variant="secondary" className="bg-yellow-100 text-yellow-800">
-                                  <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-yellow-800 mr-1"></div>
-                                  Processing
-                                </Badge>
-                              )}
-                              {result.status === "completed" && (
-                                <Badge
-                                  variant={result.type === "podcast" ? "default" : "secondary"}
-                                  className="bg-green-100 text-green-800"
-                                >
-                                  Completed
-                                </Badge>
-                              )}
-                              {result.status === "failed" && <Badge variant="destructive">Failed</Badge>}
+                              <div className="min-w-0">
+                                <p className="font-medium text-sm text-[#1f1b16] truncate">{result.title}</p>
+                                <p className="text-xs font-mono text-[#7b7266] tabular-nums mt-0.5">
+                                  {result.type === "podcast"
+                                    ? `${result.AlexVoice || "Alex"} & ${result.AveryVoice || "Avery"} · ${ext}`
+                                    : `${result.slides || "—"} slides · Template ${result.template || "1"}`}
+                                </p>
+                              </div>
                             </div>
-                          </CardHeader>
-                          <CardContent>
-                            <div className="space-y-4">
-                              {/* Display detailed information based on content type */}
-                              {result.type === "presentation" && (
-                                <div className="text-sm text-gray-600 space-y-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-medium">Pages:</span>
-                                    <span>
-                                      {result.length === "short" && "5-8 slides"}
-                                      {result.length === "medium" && "10-15 slides"}
-                                      {result.length === "long" && "20-30 slides"}
-                                      {!result.length && `${result.slides || result.slide_count || "N/A"} slides`}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-medium">Template:</span>
-                                    <span>Template {result.template || "N/A"}</span>
-                                  </div>
-                                </div>
+
+                            <div className="flex items-center gap-3 shrink-0">
+                              {result.status === "processing" && (
+                                <span className="inline-flex items-center gap-2 text-xs font-mono text-[#b45309]">
+                                  <span className="animate-spin rounded-full h-3.5 w-3.5 border-2 border-[#b45309]/30 border-t-[#b45309]" />
+                                  Processing
+                                </span>
                               )}
 
-                              {result.type === "podcast" && (
-                                <div className="text-sm text-gray-600 space-y-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-medium">Alex Voice:</span>
-                                    <span>{result.Alex_voice || result.AlexVoice || "N/A"}</span>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-medium">Avery Voice:</span>
-                                    <span>{result.Avery_voice || result.AveryVoice || "N/A"}</span>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-medium">Audio Quality:</span>
-                                    <span className="capitalize">{result.quality || "N/A"}</span>
-                                  </div>
-                                </div>
+                              {result.status === "completed" && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleDownload(result)}
+                                  disabled={!result.downloadUrl && !result.download_url}
+                                  className="h-9 px-3.5 bg-[#1f1b16] hover:bg-[#332d25] text-[#fdfbf7]"
+                                >
+                                  <Download className="h-4 w-4 mr-1.5" strokeWidth={1.5} />
+                                  Download {ext}
+                                </Button>
                               )}
 
-                              <div className="flex flex-wrap gap-3 pt-2">
-                                {result.status === "completed" && (
-                                  <>
-                                    <Button
-                                      size="sm"
-                                      onClick={() => handleDownload(result)}
-                                      disabled={!result.downloadUrl && !result.download_url}
-                                    >
-                                      <Download className="h-4 w-4 mr-2" />
-                                      Download {result.type === "podcast" ? "MP3" : "PPTX"}
-                                    </Button>
-                                  </>
-                                )}
-                                {result.status === "failed" && (
-                                  <p className="text-sm text-red-600">Error: {result.error || "Generation failed."}</p>
-                                )}
-                              </div>
+                              {result.status === "failed" && (
+                                <span className="text-xs font-mono text-[#dc2626]">
+                                  {result.error || "Generation failed"}
+                                </span>
+                              )}
                             </div>
                           </CardContent>
                         </Card>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
-              </div>
-            </section>
-          )}
-        </>
-      ) : (
-        <DashboardSection user={user} />
-      )}
+              </section>
+            )}
+          </>
+        ) : (
+          <DashboardSection user={user} />
+        )}
+      </main>
 
       {/* Footer */}
-      <footer className="bg-gray-900 text-white py-12">
-        <div className="container mx-auto px-4">
-          <div className="text-center">
-            <div className="flex items-center justify-center gap-2 mb-4">
-              <Sparkles className="h-6 w-6" />
-              <h3 className="text-2xl font-bold">PaperParser</h3>
-            </div>
-            <p className="text-gray-400 mb-6">
-              Transform academic research papers into accessible podcasts and presentations using AI
-            </p>
-            <div className="flex justify-center gap-6 mb-6">
-              <a
-                href="https://github.com/P1Manav"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
-              >
-                <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.85 3.37 1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.414v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
-                </svg>
-                GitHub
-              </a>
-              <a
-                href="https://www.linkedin.com/in/manavdprajapati/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
-              >
-                <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
-                </svg>
-                LinkedIn
-              </a>
-              <a
-                href="mailto:maxprajapati606@gmail.com"
-                className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors"
-              >
-                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"
-                  />
-                </svg>
-                Email
-              </a>
-            </div>
-            <p className="text-gray-500 text-sm">© 2025 PaperParser. All rights reserved.</p>
+      <footer className="border-t border-[#1f1b16]/10 bg-[#efe9df]/40">
+        <div className="max-w-[1200px] mx-auto px-6 py-10 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3" y="2.5" width="14" height="15" rx="2" stroke="#1f1b16" strokeWidth="1.5" />
+              <line x1="6.5" y1="7" x2="13.5" y2="7" stroke="#1d4ed8" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="6.5" y1="10.5" x2="13.5" y2="10.5" stroke="#1f1b16" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="6.5" y1="14" x2="10.5" y2="14" stroke="#7b7266" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <span className="text-sm font-medium text-[#1f1b16]">PaperParser</span>
+            <span className="text-xs text-[#7b7266]">· © 2026</span>
+          </div>
+
+          <div className="flex items-center gap-6 text-xs text-[#5e554a]">
+            <a
+              href="https://github.com/P1Manav"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#1f1b16] transition-colors duration-150"
+            >
+              GitHub
+            </a>
+            <a
+              href="https://www.linkedin.com/in/manavdprajapati/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#1f1b16] transition-colors duration-150"
+            >
+              LinkedIn
+            </a>
+            <a
+              href="mailto:maxprajapati606@gmail.com"
+              className="hover:text-[#1f1b16] transition-colors duration-150"
+            >
+              Email
+            </a>
           </div>
         </div>
       </footer>
